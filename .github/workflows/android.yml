@@ -1,0 +1,75 @@
+name: Android APK (test only)
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keyvault-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install exact Flutter revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.35.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = adc901062556672b4138e18a4dc62a4be8f4b3c2
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Restore locked dependencies
+        run: |
+          flutter --version
+          flutter pub get --enforce-lockfile
+      - name: Static analysis
+        run: flutter analyze --no-pub
+      - name: Unit and widget tests
+        run: flutter test --no-pub --reporter expanded
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          flutter doctor -v
+      - name: Build test-only ARM64 APK
+        run: flutter build apk --release --no-pub --target-platform android-arm64
+      - name: Verify APK signature and permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          tools="${ANDROID_HOME}/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose "$APK"
+          "$tools/aapt" dump permissions "$APK" > /tmp/keyvault-permissions.txt
+          cat /tmp/keyvault-permissions.txt
+          if grep -Fq 'android.permission.INTERNET' /tmp/keyvault-permissions.txt; then
+            echo "Unexpected INTERNET permission in test release APK"
+            exit 1
+          fi
+          mkdir artifact
+          cp "$APK" artifact/KeyVault-v0.1.0-TEST-arm64.apk
+          cd artifact
+          sha256sum KeyVault-v0.1.0-TEST-arm64.apk > SHA256SUMS.txt
+          printf '%s\n' 'EDUCATIONAL TEST BUILD ONLY. Do not store real credentials. Debug signing; future runs may have incompatible signatures. Not audited.' > READ_ME.txt
+      - name: Upload successful test APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KeyVault-v0.1.0-TEST-arm64
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 14
