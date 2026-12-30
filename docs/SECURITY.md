@@ -6,7 +6,7 @@ This is an educational local-password-vault prototype, not a verified secure pro
 - Protect data at rest if the encrypted vault file is copied while the app is locked.
 - Require a master passphrase or an explicitly enrolled, strong biometric to unlock.
 - Prevent silent acceptance of modified ciphertext or a substituted vault ID.
-- Do not transmit account data or provide AI access to it. Release manifest has no INTERNET permission; Flutter debug/profile tool manifests may have it for development. File picker destinations are user-selected and may be cloud providers.
+- Do not transmit vault contents, keys or master password to Firebase or provide AI access to them. In v0.4 the release manifest declares INTERNET for optional account auth only. The user’s cloud login details go to Firebase/Google when configured, not to the vault. File picker destinations remain user-selected and may be cloud providers.
 - Do not store master password, unwrapped vault key, plaintext account fields or password history on disk.
 
 ## Format v1
@@ -25,11 +25,36 @@ This is an educational local-password-vault prototype, not a verified secure pro
 - Android supports different strong biometric mechanisms; if enrolled fingerprint is the strong method on the device it can be used. If unavailable or invalidated, use the master password and disable/re-enroll. No PIN or biometric template is stored by the application. Credential fallback is the vault passphrase, not a weaker Android PIN.
 - Actual Android Keystore behavior, biometric enrollment invalidation and hardware-backed status have not been validated on a physical device.
 
+## Version 0.2.0 changes
+- Master password change verifies the current passphrase, derives a new KEK from a fresh salt, and authenticates a fresh DEK wrap. The AES-GCM payload, vault ID and DEK are unchanged, so format v1 and existing enrolled device biometrics remain compatible. The entire updated ciphertext envelope is atomically replaced only on success.
+- This is a password **change**, not full DEK rotation or revocation of previously copied vaults. Existing backups keep their previous password and data. Create a new encrypted backup after a change; never assume old copies are invalidated.
+- After three failed master-password unlocks a short exponential delay (2–30 seconds) applies within the running UI session. A successful unlock resets it. This is a usability guard only: restart or changes in wall clock can bypass it; attackers with the file can guess offline. Biometric prompts retain Android's own controls.
+- Weak/reuse filters run locally on unlocked records; they are not breach lookups. All account fields suppress suggestions/autocorrect where supported, but malicious keyboards still remain outside the threat model.
+- No change to native Keystore, clipboard, picker, FLAG_SECURE, Android application ID or underlying format. Device behavior must be tested.
+ 
+## Version 0.3.0: user-selected encrypted backup
+- Export sends only the authenticated encrypted v1 envelope to Android's system document picker. The selected provider may synchronize it to cloud storage; the app does not sign in, request a Google token, know which provider was selected, or transmit plaintext.
+- Timestamped UTC filename contains no account names, vault ID or passwords. File size and timestamp are visible to the provider. A successful provider write does not prove the file reached cloud storage; check in the provider and verify the downloaded copy.
+- Verification requires the backup's own master password and authenticates all records without saving them. Restore refuses existing local vaults, uses create-only persistence and never overwrites or merges them. The backup may be older than the current vault; no freshness guarantee.
+- The document picker returns bounded bytes; file I/O is moved off the Android UI thread. The operation remains busy until completion, and cancellation writes no file through the app's restore path. Provider-side behavior, interruption, upload and restore are still device-test requirements.
+- Password dialogs are dismissed and input cleared on background. Clipboard, Keystore and cipher format are unchanged.
+
+## Version 0.4.0: optional account identity
+- Firebase Auth/Google Sign-In are independent of VaultSession, VaultStore and VaultCrypto; no vault data is passed to that layer. The app begins on the existing local vault page. Opening the separate account screen locks/unmounts the vault; returning never unlocks it.
+- FirebaseOptions come from build configuration, not user-entered endpoints. SDK initialization is deferred to account screen entry and does not occur with missing config. Default CI preview is unconfigured. No Analytics or database/storage service is explicitly configured. SDKs may persist login sessions and contact their services; review their data handling before release.
+- Password fields obscure text, suppress suggestions and clear on background/operation completion. Recovery email responses do not intentionally disclose account existence. SDK exceptions are not displayed or logged by app code. A request started by the user may finish after returning to local mode; operations on the same gateway are serialized.
+- Login, logout, account password reset, switching identities and verification do not create, decrypt, delete, link or modify a local vault. There is no remote vault or automatic sync; do not mistake email verification for vault authorization. No custom account merger is implemented.
+- Real Firebase configuration, project restrictions, native provider sign-in, signing key management, session revocation, device behavior, dependency review and independent audit remain required.
+
+## Version 0.4.1: stable test signing in CI
+- Main-branch manual dispatch with opt-in `cloud_auth` uses Firebase client configuration (not admin credentials). Automatic push builds remain unconfigured. The signing key and password are scoped to the final signing step; the key file lives in a private temporary directory and is removed on exit. No secrets are logged intentionally or stored in Git/artifacts. Secrets are accessible to workflows with authorized access: review every change and restrict collaborators. Using hosted CI means trusting GitHub, the runner, workflow and build chain with test signing material.
+- Verify the generated APK matches the expected public certificate SHA-256 and rejects multiple signers. This is not a security audit or a guarantee of production integrity. No real-key material is bundled. CI and real-device validation remain necessary.
+
 ## Limitations requiring review
 - Rooted/compromised device, malicious accessibility/keyboard services, malware, unlocked app, OS capture or physical coercion are outside the guarantees of this prototype.
 - FLAG_SECURE and clipboard sensitive flags are OS-dependent. Clearing the clipboard after 30 seconds is best effort; Android may block reads or kill the process. Other apps, clipboard history and keyboard may still retain copied text.
 - Memory zeroization is best effort for mutable byte buffers; Dart strings, VM copies, rendering buffers and platform channels cannot be guaranteed wiped. Use of a password manager centralizes risk.
 - GCM protects integrity, not rollback: replacing the entire vault with an older authentic copy is not detected. Atomic rename is not full filesystem durability assurance.
-- No online brute-force throttling is claimed (an attacker with the file can attempt guesses offline). Choose a strong unique master passphrase and keep it and encrypted backups safe. No reset or recovery service.
-- App backup disabled in the manifest and data-extraction rules; OEM/OS behavior needs device testing. No cloud sync or real account access.
+- No online brute-force throttling is claimed (an attacker with the file can attempt guesses offline). Choose a strong unique master passphrase and keep it and encrypted backups safe. No vault reset or recovery service; account-password recovery is separate.
+- App backup disabled in the manifest and data-extraction rules; OEM/OS behavior needs device testing. No cloud sync, and real account access has not been tested.
 - No production signing, dependency security audit, penetration test, performance benchmark on GALAL's phone or production security assurance.

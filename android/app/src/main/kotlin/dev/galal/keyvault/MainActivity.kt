@@ -69,7 +69,9 @@ class MainActivity : FlutterFragmentActivity() {
                         "exportBackup" -> {
                             val bytes = call.argument<ByteArray>("data") ?: throw IllegalArgumentException()
                             require(bytes.size in 1..maxBytes)
-                            picker(true, bytes, result)
+                            val name = call.argument<String>("name") ?: "keyvault-backup.kv"
+                            require(name == "keyvault-backup.kv" || Regex("keyvault-backup-[0-9]{8}-[0-9]{6}Z[.]kv").matches(name))
+                            picker(true, bytes, result, name)
                         }
                         else -> result.notImplemented()
                     }
@@ -213,12 +215,12 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }, 30000)
     }
-    private fun picker(export: Boolean, data: ByteArray?, result: MethodChannel.Result) {
+    private fun picker(export: Boolean, data: ByteArray?, result: MethodChannel.Result, name: String = "keyvault-backup.kv") {
         check(fileResult == null)
         val intent = if (export) Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/octet-stream"
-            putExtra(Intent.EXTRA_TITLE, "keyvault-backup.kv")
+            putExtra(Intent.EXTRA_TITLE, name)
         } else Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -239,35 +241,54 @@ class MainActivity : FlutterFragmentActivity() {
         super.onActivityResult(requestCode,resultCode,data)
         if (requestCode != 601 && requestCode != 602) return
         val result = fileResult ?: return
-        fileResult = null
         val ciphertext = exportData
         exportData = null
-        if (resultCode != RESULT_OK || data?.data == null) {
-            result.success(if (requestCode == 601) false else null); return
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            fileResult = null
+            result.success(if (requestCode == 601) false else null)
+            return
         }
-        try {
-            val uri = data.data!!
-            if (requestCode == 601) {
-                val bytes = ciphertext ?: throw IllegalStateException()
-                contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes); it.flush() }
-                    ?: throw IllegalStateException()
-                result.success(true)
-            } else {
-                val bytes = contentResolver.openInputStream(uri)?.use { input ->
-                    val out = ByteArrayOutputStream()
-                    val chunk = ByteArray(8192)
-                    while (true) {
-                        val count = input.read(chunk)
-                        if (count < 0) break
-                        if (out.size() + count > maxBytes) throw IllegalArgumentException()
-                        out.write(chunk,0,count)
+
+        // A cloud document provider may be slow or offline. Never block the UI
+        // thread waiting on a selected document; return only after I/O completes.
+        // Keep fileResult until the worker finishes to prevent concurrent pickers.
+        Thread {
+            try {
+                val outcome: Any = if (requestCode == 601) {
+                    val bytes = ciphertext ?: throw IllegalStateException()
+                    contentResolver.openOutputStream(uri, "wt")?.use {
+                        it.write(bytes)
+                        it.flush()
+                    } ?: throw IllegalStateException()
+                    true // Provider accepted the write; not proof of remote upload.
+                } else {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val chunk = ByteArray(8192)
+                        while (true) {
+                            val count = input.read(chunk)
+                            if (count < 0) break
+                            if (out.size() + count > maxBytes) throw IllegalArgumentException()
+                            out.write(chunk, 0, count)
+                        }
+                        out.toByteArray()
+                    } ?: throw IllegalStateException()
+                }
+                handler.post {
+                    if (fileResult === result) {
+                        fileResult = null
+                        result.success(outcome)
                     }
-                    out.toByteArray()
-                } ?: throw IllegalStateException()
-                result.success(bytes)
+                }
+            } catch (_: Exception) {
+                handler.post {
+                    if (fileResult === result) {
+                        fileResult = null
+                        result.error("FILE_FAILED", "Could not read/write encrypted backup", null)
+                    }
+                }
             }
-        } catch (_: Exception) {
-            result.error("FILE_FAILED", "Could not read/write encrypted backup", null)
-        }
+        }.start()
     }
 }

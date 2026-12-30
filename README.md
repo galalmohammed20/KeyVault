@@ -1,9 +1,33 @@
 # KeyVault | Android password vault
 
-**Educational security engineering prototype · v0.1.0**
+**Educational security engineering prototype · v0.4.1**
 A bilingual Flutter application for generating unique passwords and keeping account details in an encrypted local vault. No account or remote server is required.
 
 > **Not production-ready or independently audited. Use synthetic credentials only.** Use a reputable reviewed password manager for real accounts until this project has been independently reviewed and tested on physical devices.
+
+## What's new in 0.4.1
+- CI offers an opt-in, main-branch manual dispatch to build an Android APK using your Firebase client configuration and re-sign it with a stable **test** certificate from GitHub Secrets. Default push builds remain unconfigured and debug-signed.
+- Signing secrets are injected only into the signing step after the build; the resulting APK is verified against the expected public SHA-256 certificate. No key or password is committed. [Arabic setup instructions](docs/GITHUB_AUTH_AR.md).
+- Account and vault source code unchanged from v0.4.0. No automatic sync. More device/CI tests are required.
+
+## What's new in 0.4.0
+- Optional account screen: email registration/sign-in, account password reset, email verification status, Google sign-in, and sign-out through Firebase Authentication. Local vault use never requires an account.
+- Entering the account screen first locks and unmounts the vault. Cloud identity does not decrypt the vault or authorize any vault operation. No vault content, master password or DEK is submitted to Firebase. No automatic synchronization, shared vault, or cloud recovery of the master password.
+- Firebase and Google SDKs require INTERNET permission; cloud features are explicitly configured at build time and initialized only when opening the account screen. Default CI preview is unconfigured and works locally. Live auth requires your own Firebase project and stable Android signing. See [setup in Arabic](docs/AUTH_SETUP_AR.md).
+- Android package ID, local encryption format, local backup behavior and data are preserved.
+
+## What's new in 0.3.0
+- **Backup Center (stage 1 of cloud support):** export a timestamped encrypted vault to a provider you select in Android's document picker, including Google Drive if offered, or to local storage.
+- Verify a selected encrypted backup using its own master password, without modifying the current vault. Restore only before creating a new vault.
+- Document reads/writes run on a native worker rather than the Android UI thread; file sizes remain bounded. A successful file write is not proof of a completed cloud upload.
+- At v0.3.0 no direct Google account connection, OAuth, automatic sync, INTERNET permission, runtime dependency or cryptographic format change. See [cloud backup and future sync](docs/CLOUD_BACKUP.md).
+
+## What's new in 0.2.0
+- Refreshed bilingual Material 3 interface, clearer dashboard and weak/reused filters with per-entry indicators.
+- Change the master password after verifying the current one, without rewriting account plaintext or changing the vault format.
+- Short UI retry delay after repeated failed password unlocks; this does not prevent offline guessing.
+- Exclude visually ambiguous characters; create accounts directly from a generated password; copy usernames via the sensitive clipboard.
+- No schema migration, no new runtime dependencies, and the same Android package ID.
 
 ## Features
 - Arabic (RTL) and English interface.
@@ -17,7 +41,7 @@ A bilingual Flutter application for generating unique passwords and keeping acco
 - Export encrypted backup with Android's file picker; restore only into an empty vault after authenticating the backup with its master password.
 
 ## Run locally
-Requirements: Flutter 3.35.7 / Dart 3.9.2 or compatible Flutter; working Android SDK, JDK and Gradle toolchain. The first dependency/build step needs internet. Application runtime is local.
+Requirements: Flutter 3.35.7 / Dart 3.9.2 or compatible Flutter; working Android SDK, JDK and Gradle toolchain. The first dependency/build step needs internet. Vault runtime is local; optional account authentication requires supported network and Firebase configuration.
 
 From this folder in a terminal:
 ```powershell
@@ -33,7 +57,7 @@ To build a **test-only** ARM64 APK for a compatible Android phone:
 flutter build apk --release --target-platform android-arm64
 ```
 Output: `build/app/outputs/flutter-apk/app-release.apk`.
-This sample Gradle project uses debug signing for test builds. Do not publish it as a production release. Do not uninstall a future existing vault to fix an incompatible signing key.
+This sample Gradle project uses debug signing for test builds. Do not publish it as a production release. Do not uninstall an existing vault to fix a signing mismatch. Export an encrypted test backup first. A v0.4.0 CI build may use a different key from v0.1.0; there is no guaranteed in-place APK upgrade.
 
 ## Architecture
 ```text
@@ -48,7 +72,7 @@ Flutter UI (AR/EN) -> VaultSession -> VaultCrypto -> VaultStore
 Read [Threat model and crypto design](docs/SECURITY.md), [Test results](docs/TEST_RESULTS.md), and [Arabic setup / phone checklist](docs/START_AR.md).
 
 ## Scope
-No sync, autofill service, password history, recovery service, breach APIs, AI access, or shared vaults. Language setting is session-only. Biometric unlock is device-bound and not part of a portable backup. Losing the master password and all usable recovery routes can make the encrypted data unrecoverable.
+No automatic sync, account-based vault recovery, autofill service, password history, recovery service, breach APIs, AI access, or shared vaults. Language setting is session-only. Biometric unlock is device-bound and not part of a portable backup. Losing the master password and all usable recovery routes can make the encrypted data unrecoverable.
 
 ## References
 - [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html)
@@ -57,4 +81,4 @@ No sync, autofill service, password history, recovery service, breach APIs, AI a
 - [Dart cryptography](https://pub.dev/packages/cryptography)
 
 ## GitHub Actions: test APK
-The workflow **Android APK (test only)** builds for Android ARM64 on pushes to main or manual dispatch. It runs static analysis and tests first, verifies the package signature and checks the APK's manifest permissions for unexpected INTERNET permission. Only a successful run provides an artifact named `KeyVault-v0.1.0-TEST-arm64`; open the run's Artifacts section, download the ZIP while signed in, extract the APK and compare SHA-256 with SHA256SUMS.txt. Retention is 14 days. The runner may produce a new debug signing key on each run. Do not use these builds with real data or uninstall a data-bearing app to resolve a signature mismatch. No production release or CI success is claimed until the workflow actually passes.
+The workflow **Android APK (test only)** builds for Android ARM64 on pushes to main or manual dispatch. It runs static analysis and tests first, verifies the package signature and checks that the APK has the expected INTERNET permission for optional auth. Only a successful run provides an artifact named `KeyVault-v0.4.1-OFFLINE-TEST-arm64` (default) or `KeyVault-v0.4.1-AUTH-TEST-arm64` (configured manual build); open the run's Artifacts section, download the ZIP while signed in, extract the APK and compare SHA-256 with SHA256SUMS.txt. Retention is 14 days. The runner may produce a new debug signing key on each run. Do not use these builds with real data or uninstall a data-bearing app to resolve a signature mismatch. Version 0.1.0 CI and test pre-release succeeded. Version 0.4.1 must pass its own CI. Default CI builds have no live Firebase configuration; a configured manual build requires the secrets and expected certificate in the setup guide. See the test report for exact verification status.

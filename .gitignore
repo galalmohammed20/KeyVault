@@ -53,3 +53,10 @@ app.*.map.json
 *.aab
 key.properties
 .env
+
+# Local cloud configuration / signing material
+/config/firebase.local.json
+**/google-services.json
+
+*.p12
+*.pfx

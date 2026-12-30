@@ -3,6 +3,12 @@ name: Android APK (test only)
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      cloud_auth:
+        description: "Configured Firebase + stable test signing (requires Secrets)"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -13,6 +19,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -40,36 +47,75 @@ jobs:
         run: flutter analyze --no-pub
       - name: Unit and widget tests
         run: flutter test --no-pub --reporter expanded
+      - name: Test CI configuration and signing guards
+        run: python3 -B tool/test_ci_helpers.py -v
       - name: Configure Android SDK
         shell: bash
         run: |
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
           flutter doctor -v
-      - name: Build test-only ARM64 APK
-        run: flutter build apk --release --no-pub --target-platform android-arm64
-      - name: Verify APK signature and permissions
+      - name: Prepare optional Firebase config
+        if: github.event_name == 'workflow_dispatch' && inputs.cloud_auth
+        env:
+          KEYVAULT_FIREBASE_JSON: ${{ secrets.KEYVAULT_FIREBASE_JSON }}
         shell: bash
         run: |
           set -euo pipefail
-          APK=build/app/outputs/flutter-apk/app-release.apk
+          umask 077
+          python3 tool/prepare_firebase_config.py "$RUNNER_TEMP/keyvault-firebase-defines.json"
+      - name: Build offline test ARM64 APK
+        if: github.event_name != 'workflow_dispatch' || !inputs.cloud_auth
+        run: flutter build apk --release --no-pub --target-platform android-arm64
+      - name: Build configured test ARM64 APK
+        if: github.event_name == 'workflow_dispatch' && inputs.cloud_auth
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/keyvault-firebase-defines.json"' EXIT
+          flutter build apk --release --no-pub --target-platform android-arm64 --dart-define-from-file="$RUNNER_TEMP/keyvault-firebase-defines.json"
+      - name: Sign configured APK with stable test key
+        if: github.event_name == 'workflow_dispatch' && inputs.cloud_auth
+        shell: bash
+        env:
+          KEYVAULT_SIGNING_P12_BASE64: ${{ secrets.KEYVAULT_SIGNING_P12_BASE64 }}
+          KEYVAULT_SIGNING_PASSWORD: ${{ secrets.KEYVAULT_SIGNING_PASSWORD }}
+          KEYVAULT_SIGNING_SHA256: ${{ vars.KEYVAULT_SIGNING_SHA256 }}
+        run: |
+          set -euo pipefail
+          bash tool/sign_test_apk.sh build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/keyvault-auth-signed.apk"
+      - name: Verify signature and prepare APK artifact
+        shell: bash
+        env:
+          CLOUD_AUTH: ${{ github.event_name == 'workflow_dispatch' && inputs.cloud_auth }}
+        run: |
+          set -euo pipefail
           tools="${ANDROID_HOME}/build-tools/35.0.0"
-          "$tools/apksigner" verify --verbose "$APK"
-          "$tools/aapt" dump permissions "$APK" > /tmp/keyvault-permissions.txt
-          cat /tmp/keyvault-permissions.txt
-          if grep -Fq 'android.permission.INTERNET' /tmp/keyvault-permissions.txt; then
-            echo "Unexpected INTERNET permission in test release APK"
+          if [[ "$CLOUD_AUTH" == "true" ]]; then
+            APK="$RUNNER_TEMP/keyvault-auth-signed.apk"
+            name=KeyVault-v0.4.1-AUTH-TEST-arm64
+            notice='EDUCATIONAL AUTH TEST BUILD. Stable test certificate; Firebase identity configured, but real login and device security still require testing. No automatic sync. Do not store real passwords.'
+          else
+            APK=build/app/outputs/flutter-apk/app-release.apk
+            name=KeyVault-v0.4.1-OFFLINE-TEST-arm64
+            notice='EDUCATIONAL OFFLINE TEST BUILD. No Firebase configuration. Temporary debug signing, may not install over the stable-signed build. Do not store real passwords.'
+          fi
+          "$tools/apksigner" verify --verbose --print-certs "$APK"
+          "$tools/aapt" dump permissions "$APK" > "$RUNNER_TEMP/keyvault-permissions.txt"
+          if ! grep -Fq 'android.permission.INTERNET' "$RUNNER_TEMP/keyvault-permissions.txt"; then
+            echo "Expected INTERNET permission for optional Firebase authentication"
             exit 1
           fi
           mkdir artifact
-          cp "$APK" artifact/KeyVault-v0.1.0-TEST-arm64.apk
+          cp "$APK" "artifact/$name.apk"
           cd artifact
-          sha256sum KeyVault-v0.1.0-TEST-arm64.apk > SHA256SUMS.txt
-          printf '%s\n' 'EDUCATIONAL TEST BUILD ONLY. Do not store real credentials. Debug signing; future runs may have incompatible signatures. Not audited.' > READ_ME.txt
+          sha256sum "$name.apk" > SHA256SUMS.txt
+          printf '%s\n' "$notice" > READ_ME.txt
+          echo "artifact_name=$name" >> "$GITHUB_ENV"
       - name: Upload successful test APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: KeyVault-v0.1.0-TEST-arm64
+          name: ${{ env.artifact_name }}
           path: artifact/
           if-no-files-found: error
           retention-days: 14

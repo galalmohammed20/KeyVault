@@ -1,15 +1,15 @@
-# Verification report — 2026-12-28
+# KeyVault v0.4.1 — CI signing preview
 
-## Executed on Linux
-Environment: Flutter 3.35.7, Dart 3.9.2, cryptography 2.9.0.
-- `flutter analyze`: **No issues found** (after lint fixes).
-- `flutter test --reporter expanded`: **15/15 passed** after fixes (7 seconds reported by runner).
-  - 13 core tests: generator length/sets, digits-only option, invalid generation options, encrypted bytes exclude plaintext fields, correct/wrong master password, modified ciphertext and ID rejection, invalid format/KDF rejection, data-key unlock path, fresh nonces and duplicate ID rejection, persistence/create-only/roundtrip, weak/reuse heuristic, minimum master password.
-  - 2 Flutter widget tests: generator interaction and bilingual creation screen (mocked Android storage bridge).
-- Independent interoperability: Dart-generated synthetic envelope was decrypted and checked by Python argon2-cffi 25.1.0 and cryptography 51.0.1. **PASS** (verifies the chosen format against a separate implementation, not an audit).
-- Android bridge syntax/type compilation: Kotlin 2.1.0 compiler, Android 36 stub jar, Flutter engine jar and AndroidX dependencies including biometric 1.1.0; native check compiled MainActivity.kt into a JAR. **PASS**. This is not an Android APK or runtime test.
+Date: 2026-12-30. Educational preview. No production assurance.
 
-## Blocked / not executed
-- Full Android Gradle APK build attempted twice with the cloud environment's network configuration. Failed during Gradle distribution download with connection refused / network unreachable. No APK emitted; no successful Gradle, resource merge, installation or device test claimed.
-- Actual fingerprint/Keystore operations, app lifecycle, clipboard, file picker, backup restore on physical Android phone, and release manifest merger: **not verified**.
-- No independent security audit or real account data. Do not store real credentials or deploy to production.
+## Executed
+- Python CI-helper tests: **9/9 passed**. They cover extraction of the exact Android package and web OAuth client ID, cross-project and ambiguous/missing config rejection, sanitization/private temp output, and simulated signing with missing/wrong/multiple signer guards and cleanup.
+- GitHub workflow YAML parsed, and all embedded Bash steps and signing helper passed Bash syntax checks.
+- Real Android Build Tools 35.0.0 were obtained from the official SDK archive and checked against its repository checksum. A synthetic minimal APK (not the KeyVault app) was signed with a disposable initial key and then re-signed via the new helper with a separate synthetic 3072-bit PKCS12 key. Real apksigner verified one signer and the expected SHA-256 certificate (v1/v2/v3 signatures). A second run with a deliberately wrong expected SHA-256 was rejected without producing an output. Temporary decoded test key directories were removed in both cases. No real signing key or Firebase project config was accessed.
+- Application Dart files, Flutter test files, Gradle app configuration, Android manifest, dependency lock and local vault format are byte-identical to v0.4.0, where 36/36 Flutter tests passed and analysis was clean. The Flutter version number alone was changed to 0.4.1+5 for this CI update. CI re-runs the Flutter checks before building; they have not been re-executed for this exact version here.
+
+## Not verified
+- Not yet pushed to GitHub, no real GitHub Secrets are configured/inspected from here, actual KeyVault APK build and its re-signing on Actions have not run, and live Firebase login/email/Google native behavior are untested. No synchronization is implemented. Do not use real vault credentials.
+- The actual signer certificate must match the test certificate registered with Firebase. Keep the key privately backed up, use a separate test installation if the earlier temporary debug APK signature is incompatible, and never uninstall a data-bearing app just to bypass signing mismatch.
+
+See [GitHub auth setup](GITHUB_AUTH_AR.md), [v0.4.0 report](TEST_RESULTS_v0.4.0.md), and [security design](SECURITY.md).

@@ -72,22 +72,26 @@ class VaultEntry {
 
 class PasswordOptions {
   final int length;
-  final bool lower, upper, digits, symbols;
+  final bool lower, upper, digits, symbols, excludeAmbiguous;
   const PasswordOptions({
     this.length = 24,
     this.lower = true,
     this.upper = true,
     this.digits = true,
     this.symbols = true,
+    this.excludeAmbiguous = false,
   });
 }
 
 String generatePassword(PasswordOptions options) {
+  String clean(String group) => options.excludeAmbiguous
+      ? group.split('').where((c) => !'Il1O0o'.contains(c)).join()
+      : group;
   final groups = <String>[
-    if (options.lower) 'abcdefghijklmnopqrstuvwxyz',
-    if (options.upper) 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-    if (options.digits) '0123456789',
-    if (options.symbols) '!@#%^&*()-_=+[]{}:,.?',
+    if (options.lower) clean('abcdefghijklmnopqrstuvwxyz'),
+    if (options.upper) clean('ABCDEFGHIJKLMNOPQRSTUVWXYZ'),
+    if (options.digits) clean('0123456789'),
+    if (options.symbols) clean('!@#%^&*()-_=+[]{}:,.?'),
   ];
   if (groups.isEmpty || options.length < 12 || options.length > 128) {
     throw ArgumentError('Choose length 12–128 and at least one set');
@@ -113,15 +117,45 @@ bool appearsWeak(String p) {
       p.split('').toSet().length < 5;
 }
 
-Map<String, int> auditEntries(List<VaultEntry> entries) {
+enum AuditFilter { all, weak, reused }
+
+Set<String> reusedEntryIds(List<VaultEntry> entries) {
   final counts = <String, int>{};
   for (final entry in entries) {
     counts.update(entry.password, (v) => v + 1, ifAbsent: () => 1);
   }
   return {
-    'weak': entries.where((e) => appearsWeak(e.password)).length,
-    'reused': entries.where((e) => counts[e.password]! > 1).length,
+    for (final e in entries)
+      if (counts[e.password]! > 1) e.id,
   };
+}
+
+Map<String, int> auditEntries(List<VaultEntry> entries) => {
+  'weak': entries.where((e) => appearsWeak(e.password)).length,
+  'reused': reusedEntryIds(entries).length,
+};
+
+/// UI-only delay. Offline password guesses are not affected by this guard.
+class UnlockThrottle {
+  int _failures = 0;
+  DateTime? _until;
+  int remainingSeconds(DateTime now) {
+    final ms = _until?.difference(now).inMilliseconds ?? 0;
+    return ms <= 0 ? 0 : (ms + 999) ~/ 1000;
+  }
+
+  void failure(DateTime now) {
+    _failures++;
+    if (_failures >= 3) {
+      final seconds = min(30, 1 << min(5, _failures - 2));
+      _until = now.add(Duration(seconds: seconds));
+    }
+  }
+
+  void success() {
+    _failures = 0;
+    _until = null;
+  }
 }
 
 class VaultFailure implements Exception {
@@ -327,6 +361,34 @@ class VaultCrypto {
     } finally {
       if (kek != null) wipe(kek);
       if (key != null) wipe(key);
+    }
+  }
+
+  /// Rewrap the existing DEK with a fresh salt and the new password.
+  /// The ciphertext format and enrolled biometric key remain compatible.
+  static Future<VaultEnvelope> changePassword(
+    VaultEnvelope envelope,
+    String current,
+    String replacement,
+  ) async {
+    if (replacement.length < 14 ||
+        replacement.length > 1024 ||
+        current == replacement) {
+      throw const VaultFailure('Choose a different long master password');
+    }
+    VaultSession? verified;
+    Uint8List? key, kek;
+    try {
+      verified = await unlock(envelope, current);
+      key = verified.keyForBiometrics();
+      final salt = randomBytes(16);
+      kek = await _derive(replacement, salt);
+      final wrapped = await _encrypt(key, kek, envelope.id, 'key');
+      return VaultEnvelope(envelope.id, salt, wrapped, envelope.payload);
+    } finally {
+      verified?.lock();
+      if (key != null) wipe(key);
+      if (kek != null) wipe(kek);
     }
   }
 

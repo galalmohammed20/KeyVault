@@ -1,10 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'vault.dart';
+import 'backup.dart';
+import 'account.dart';
+import 'account_screen.dart';
 
 const channel = MethodChannel('dev.keyvault.app/native');
 void main() {
@@ -20,6 +22,8 @@ class KeyVaultApp extends StatefulWidget {
 
 class _KeyVaultAppState extends State<KeyVaultApp> {
   bool arabic = true;
+  bool showAccount = false;
+  final accountGateway = FirebaseAccountGateway();
   final homeKey = GlobalKey<_VaultHomeState>();
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -32,13 +36,31 @@ class _KeyVaultAppState extends State<KeyVaultApp> {
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF55D6B3),
+        seedColor: const Color(0xFF5CE1C2),
         brightness: Brightness.dark,
       ),
-      scaffoldBackgroundColor: const Color(0xFF0C1420),
-      cardTheme: const CardThemeData(color: Color(0xFF152334)),
+      scaffoldBackgroundColor: const Color(0xFF09111D),
+      cardTheme: CardThemeData(
+        color: const Color(0xFF142235),
+        elevation: 0,
+        margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 3),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: Color(0xFF26394C)),
+        ),
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFF09111D),
+        surfaceTintColor: Colors.transparent,
+      ),
+      navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: Color(0xFF142235),
+        indicatorColor: Color(0xFF235347),
+      ),
       inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.all(Radius.circular(14)),
+        ),
         filled: true,
       ),
     ),
@@ -46,18 +68,31 @@ class _KeyVaultAppState extends State<KeyVaultApp> {
       onPointerDown: (_) => homeKey.currentState?.activity(),
       child: child!,
     ),
-    home: VaultHome(
-      key: homeKey,
-      arabic: arabic,
-      onLanguage: () => setState(() => arabic = !arabic),
-    ),
+    home: showAccount
+        ? AccountScreen(
+            arabic: arabic,
+            gateway: accountGateway,
+            onClose: () => setState(() => showAccount = false),
+          )
+        : VaultHome(
+            key: homeKey,
+            arabic: arabic,
+            onLanguage: () => setState(() => arabic = !arabic),
+            onAccount: () => setState(() => showAccount = true),
+          ),
   );
 }
 
 class VaultHome extends StatefulWidget {
   final bool arabic;
   final VoidCallback onLanguage;
-  const VaultHome({super.key, required this.arabic, required this.onLanguage});
+  final VoidCallback? onAccount;
+  const VaultHome({
+    super.key,
+    required this.arabic,
+    required this.onLanguage,
+    this.onAccount,
+  });
   @override
   State<VaultHome> createState() => _VaultHomeState();
 }
@@ -70,13 +105,17 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   VaultEnvelope? envelope;
   VaultSession? session;
   String? problem;
+  DateTime? backupWrittenAt;
+  bool backupVerified = false;
   bool loading = true,
       busy = false,
       bio = false,
       reveal = false,
       favorites = false;
   int tab = 0, epoch = 0;
-  Timer? timer;
+  Timer? timer, cooldownTimer;
+  final throttle = UnlockThrottle();
+  AuditFilter auditFilter = AuditFilter.all;
   String tr(String ar, String en) => widget.arabic ? ar : en;
   @override
   void initState() {
@@ -89,6 +128,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
+    cooldownTimer?.cancel();
     session?.lock();
     master.dispose();
     confirm.dispose();
@@ -101,11 +141,8 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      if (session != null) {
-        lock();
-      } else {
-        epoch++;
-      }
+      // Dismiss password dialogs even when the vault was already locked.
+      lock();
     }
   }
 
@@ -157,6 +194,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         tab = 0;
         reveal = false;
         favorites = false;
+        auditFilter = AuditFilter.all;
       });
     }
   }
@@ -185,7 +223,11 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   }
 
   Future<void> enter() async {
-    if (store == null || problem != null) return;
+    if (store == null ||
+        problem != null ||
+        throttle.remainingSeconds(DateTime.now()) > 0) {
+      return;
+    }
     if (envelope == null &&
         (master.text != confirm.text || master.text.length < 14)) {
       message(
@@ -209,7 +251,24 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
           await store!.persist(opened.envelope, createOnly: true);
           envelope = opened.envelope;
         } else {
-          opened = await VaultCrypto.unlock(envelope!, password);
+          try {
+            opened = await VaultCrypto.unlock(envelope!, password);
+            throttle.success();
+            cooldownTimer?.cancel();
+          } catch (_) {
+            throttle.failure(DateTime.now());
+            cooldownTimer?.cancel();
+            if (throttle.remainingSeconds(DateTime.now()) > 0) {
+              cooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+                if (!mounted ||
+                    throttle.remainingSeconds(DateTime.now()) == 0) {
+                  t.cancel();
+                }
+                if (mounted) setState(() {});
+              });
+            }
+            rethrow;
+          }
         }
         if (!mounted || activeEpoch != epoch) return;
         session = opened;
@@ -235,6 +294,8 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       try {
         opened = await VaultCrypto.unlockWithKey(env, bytes);
         if (mounted && activeEpoch == epoch) {
+          throttle.success();
+          cooldownTimer?.cancel();
           session = opened;
           opened = null;
           activity();
@@ -276,36 +337,41 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     });
   }
 
-  Future<String?> passwordDialog(String title) async {
-    final controller = TextEditingController();
-    final result = await showDialog<String>(
+  Future<String?> passwordDialog(String title) => showDialog<String>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => ConfirmPasswordDialog(arabic: widget.arabic, title: title),
+  );
+
+  Future<void> changeMasterPassword() async {
+    final s = session;
+    if (s == null || busy) return;
+    final passwords = await showDialog<(String, String)>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          obscureText: true,
-          enableSuggestions: false,
-          autocorrect: false,
-          decoration: InputDecoration(
-            labelText: tr('كلمة المرور الرئيسية', 'Master password'),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(tr('إلغاء', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: Text(tr('تأكيد', 'Confirm')),
-          ),
-        ],
-      ),
+      barrierDismissible: false,
+      builder: (_) => MasterPasswordDialog(arabic: widget.arabic),
     );
-    controller.dispose();
-    return result;
+    if (!mounted || session != s || passwords == null) return;
+    await operation(() async {
+      final next = await VaultCrypto.changePassword(
+        s.envelope,
+        passwords.$1,
+        passwords.$2,
+      );
+      if (session != s) return;
+      await store!.persist(next);
+      envelope = next;
+      if (session == s) {
+        s.envelope = next;
+        activity();
+        message(
+          tr(
+            'تم تغيير كلمة المرور. أنشئ نسخة احتياطية مشفرة جديدة.',
+            'Master password changed. Create a new encrypted backup.',
+          ),
+        );
+      }
+    });
   }
 
   Future<void> saveEntries(List<VaultEntry> next) async {
@@ -341,12 +407,16 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> edit([VaultEntry? entry]) async {
+  Future<void> edit([VaultEntry? entry, String? generated]) async {
     final s = session;
     if (s == null) return;
     final result = await Navigator.of(context).push<VaultEntry>(
       MaterialPageRoute(
-        builder: (_) => EntryEditor(arabic: widget.arabic, entry: entry),
+        builder: (_) => EntryEditor(
+          arabic: widget.arabic,
+          entry: entry,
+          generated: generated,
+        ),
       ),
     );
     if (result == null || session != s) return;
@@ -389,50 +459,85 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
 
   Future<void> backup() async {
     final s = session;
-    if (s == null) return;
+    if (s == null || busy) return;
     await operation(() async {
-      final encoded = Uint8List.fromList(utf8.encode(s.envelope.encode()));
+      final encoded = EncryptedBackup.encode(s.envelope);
+      final name = EncryptedBackup.filename(DateTime.now());
       final ok = await channel.invokeMethod<bool>('exportBackup', {
         'data': encoded,
+        'name': name,
       });
       if (ok == true) {
+        backupWrittenAt = DateTime.now();
         message(
           tr(
-            'حُفظت نسخة مشفرة. احتفظ بكلمة مرورها.',
-            'Encrypted backup saved. Keep its password.',
+            'كُتب الملف المشفر. إذا اخترت Drive فتحقق من اكتمال رفعه هناك.',
+            'Encrypted file written. If you chose Drive, check that its upload finishes.',
           ),
         );
       }
     });
   }
 
-  Future<void> restore() async {
-    if (envelope != null || store == null || problem != null) return;
-    try {
+  Future<void> checkBackup() async {
+    if (busy) return;
+    await operation(() async {
       final bytes = await channel.invokeMethod<Uint8List>('pickBackup');
       if (bytes == null || !mounted) return;
-      final imported = VaultEnvelope.decode(utf8.decode(bytes));
+      final imported = EncryptedBackup.decode(bytes);
+      final password = await passwordDialog(
+        tr('أدخل كلمة مرور النسخة للتحقق', 'Enter backup password to verify'),
+      );
+      if (password == null || !mounted) return;
+      final activeEpoch = epoch;
+      await EncryptedBackup.verify(imported, password);
+      if (!mounted || epoch != activeEpoch) return;
+      backupVerified = true;
+      message(
+        tr(
+          'نجح التحقق من النسخة. لم تتغير الخزنة الحالية.',
+          'Verified backup. Your current vault was not changed.',
+        ),
+      );
+    });
+  }
+
+  Future<void> restore() async {
+    final target = store;
+    if (envelope != null || target == null || problem != null || busy) return;
+    await operation(() async {
+      final bytes = await channel.invokeMethod<Uint8List>('pickBackup');
+      if (bytes == null || !mounted) return;
+      final imported = EncryptedBackup.decode(bytes);
       final password = await passwordDialog(
         tr('أدخل كلمة مرور النسخة', 'Enter backup password'),
       );
-      if (password == null || !mounted) return;
-      await operation(() async {
-        final checked = await VaultCrypto.unlock(imported, password);
-        checked.lock();
-        await store!.persist(imported, createOnly: true);
-        envelope = imported;
-        await refreshBio();
-        message(
-          tr(
-            'تم الاستيراد. افتح الخزنة بكلمة المرور.',
-            'Imported. Unlock with the master password.',
-          ),
-        );
-      });
-    } catch (_) {
-      message(tr('لم يتم استيراد الملف', 'Backup import failed'));
-    }
+      if (password == null || !mounted || envelope != null) return;
+      final restored = await EncryptedBackup.restore(
+        target,
+        imported,
+        password,
+      );
+      envelope = restored;
+      await refreshBio();
+      message(
+        tr(
+          'تم استيراد النسخة المشفرة. افتح بكلمة مرور النسخة.',
+          'Encrypted backup imported. Unlock using the backup password.',
+        ),
+      );
+    });
   }
+
+  Widget backupCenter({required bool canExport}) => BackupCenter(
+    arabic: widget.arabic,
+    busy: busy,
+    lastWrittenAt: backupWrittenAt,
+    verified: backupVerified,
+    onExport: canExport ? backup : null,
+    onVerify: checkBackup,
+    onRestore: envelope == null && problem == null ? restore : null,
+  );
 
   Widget heading(String title, String subtitle) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -468,6 +573,17 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
             ],
           ),
           actions: [
+            if (widget.onAccount != null)
+              IconButton(
+                tooltip: tr('الحساب الاختياري', 'Optional account'),
+                onPressed: loading || busy
+                    ? null
+                    : () {
+                        lock();
+                        widget.onAccount!();
+                      },
+                icon: const Icon(Icons.account_circle_outlined),
+              ),
             TextButton(
               onPressed: widget.onLanguage,
               child: Text(widget.arabic ? 'EN' : 'عربي'),
@@ -492,7 +608,11 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                       child: tab == 0
                           ? _accounts(s)
                           : tab == 1
-                          ? GeneratorPanel(arabic: widget.arabic, onCopy: copy)
+                          ? GeneratorPanel(
+                              arabic: widget.arabic,
+                              onCopy: copy,
+                              onUse: (p) => edit(null, p),
+                            )
                           : _settings(s),
                     ),
                   ],
@@ -537,15 +657,32 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Icon(Icons.shield, size: 72, color: Color(0xFF55D6B3)),
+            Center(
+              child: Container(
+                width: 104,
+                height: 104,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF235C55), Color(0xFF182B41)],
+                  ),
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: const Color(0xFF398D7B)),
+                ),
+                child: const Icon(
+                  Icons.shield_outlined,
+                  size: 54,
+                  color: Color(0xFF5CE1C2),
+                ),
+              ),
+            ),
             const SizedBox(height: 24),
             heading(
               envelope == null
                   ? tr('أنشئ خزنتك', 'Create your vault')
                   : tr('خزنتك مقفلة', 'Vault locked'),
               tr(
-                'خصوصية محلية. بدون خادم أو إنترنت.',
-                'Local privacy. No server or internet.',
+                'خزنة محلية تعمل بدون حساب أو إنترنت.',
+                'Local vault. No account or internet required.',
               ),
             ),
             if (problem != null)
@@ -591,7 +728,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
               ],
               const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: busy ? null : enter,
+                onPressed: busy || throttle.remainingSeconds(DateTime.now()) > 0
+                    ? null
+                    : enter,
                 icon: const Icon(Icons.lock_open),
                 label: Text(
                   envelope == null
@@ -599,19 +738,24 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                       : tr('فتح', 'Unlock'),
                 ),
               ),
+              if (throttle.remainingSeconds(DateTime.now()) > 0)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    tr(
+                      'حاول مجددًا بعد ${throttle.remainingSeconds(DateTime.now())} ثانية',
+                      'Try again in ${throttle.remainingSeconds(DateTime.now())} seconds',
+                    ),
+                  ),
+                ),
               if (bio)
                 OutlinedButton.icon(
                   onPressed: busy ? null : bioUnlock,
                   icon: const Icon(Icons.fingerprint),
                   label: Text(tr('فتح بالبصمة', 'Biometric unlock')),
                 ),
-              if (envelope == null)
-                TextButton(
-                  onPressed: busy ? null : restore,
-                  child: Text(
-                    tr('استيراد نسخة مشفرة', 'Restore encrypted backup'),
-                  ),
-                ),
+              const SizedBox(height: 12),
+              backupCenter(canExport: false),
             ],
             if (busy) const LinearProgressIndicator(),
             const SizedBox(height: 20),
@@ -629,12 +773,18 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   );
   Widget _accounts(VaultSession s) {
     final audit = auditEntries(s.entries);
+    final reused = reusedEntryIds(s.entries);
     final query = search.text.trim().toLowerCase();
     final items =
         s.entries
             .where(
               (e) =>
                   (!favorites || e.favorite) &&
+                  (auditFilter == AuditFilter.all ||
+                      (auditFilter == AuditFilter.weak &&
+                          appearsWeak(e.password)) ||
+                      (auditFilter == AuditFilter.reused &&
+                          reused.contains(e.id))) &&
                   (query.isEmpty ||
                       [
                         e.title,
@@ -650,10 +800,54 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 100),
       children: [
-        heading(
-          tr('خزنة كلمات المرور', 'Password vault'),
-          tr('بياناتك تبقى على جهازك', 'Your data stays on your device'),
+        Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF173D43), Color(0xFF16273B)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: const Color(0xFF326055)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.verified_user_outlined,
+                    color: Color(0xFF5CE1C2),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      tr('خزنة محلية • غير متصلة', 'LOCAL VAULT • OFFLINE'),
+                      style: const TextStyle(
+                        color: Color(0xFF5CE1C2),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 15),
+              Text(
+                tr('خزنة كلمات المرور', 'Password vault'),
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                tr('بياناتك تبقى على جهازك', 'Your data stays on your device'),
+                style: const TextStyle(color: Colors.white70),
+              ),
+            ],
+          ),
         ),
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
@@ -668,6 +862,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                 tr('ضعيفة*', 'Weak*'),
                 audit['weak']!,
                 Icons.warning_amber,
+                onTap: () => setState(() => auditFilter = AuditFilter.weak),
               ),
             ),
             Expanded(
@@ -675,6 +870,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                 tr('مكررة', 'Reused'),
                 audit['reused']!,
                 Icons.copy_all,
+                onTap: () => setState(() => auditFilter = AuditFilter.reused),
               ),
             ),
           ],
@@ -694,16 +890,46 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
           decoration: InputDecoration(
             prefixIcon: const Icon(Icons.search),
             labelText: tr('بحث', 'Search'),
+            suffixIcon: search.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: tr('مسح البحث', 'Clear search'),
+                    onPressed: () => setState(search.clear),
+                    icon: const Icon(Icons.close),
+                  ),
           ),
         ),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: FilterChip(
-            label: Text(tr('المفضلة', 'Favorites')),
-            selected: favorites,
-            onSelected: (v) => setState(() => favorites = v),
-          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            FilterChip(
+              label: Text(tr('الكل', 'All')),
+              selected: auditFilter == AuditFilter.all,
+              onSelected: (_) => setState(() => auditFilter = AuditFilter.all),
+            ),
+            FilterChip(
+              label: Text(tr('المفضلة', 'Favorites')),
+              selected: favorites,
+              onSelected: (v) => setState(() => favorites = v),
+            ),
+            FilterChip(
+              label: Text(tr('ضعيفة', 'Weak')),
+              selected: auditFilter == AuditFilter.weak,
+              onSelected: (v) => setState(
+                () => auditFilter = v ? AuditFilter.weak : AuditFilter.all,
+              ),
+            ),
+            FilterChip(
+              label: Text(tr('مكررة', 'Reused')),
+              selected: auditFilter == AuditFilter.reused,
+              onSelected: (v) => setState(
+                () => auditFilter = v ? AuditFilter.reused : AuditFilter.all,
+              ),
+            ),
+          ],
         ),
+        const SizedBox(height: 8),
         if (items.isEmpty)
           Padding(
             padding: const EdgeInsets.all(28),
@@ -723,8 +949,29 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                 child: Text(e.title.trim().characters.first.toUpperCase()),
               ),
               title: Text(e.title),
-              subtitle: Text(
-                [e.username, e.category].where((v) => v.isNotEmpty).join(' • '),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    [
+                      e.username,
+                      e.category,
+                    ].where((v) => v.isNotEmpty).join(' • '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (appearsWeak(e.password) || reused.contains(e.id))
+                    Text(
+                      [
+                        if (appearsWeak(e.password)) tr('ضعيفة', 'Weak'),
+                        if (reused.contains(e.id)) tr('مكررة', 'Reused'),
+                      ].join(' • '),
+                      style: const TextStyle(
+                        color: Colors.orangeAccent,
+                        fontSize: 12,
+                      ),
+                    ),
+                ],
               ),
               onTap: busy ? null : () => edit(e),
               trailing: Row(
@@ -741,11 +988,18 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                     onSelected: (v) {
                       if (v == 'delete') {
                         delete(e);
+                      } else if (v == 'copyUser') {
+                        copy(e.username);
                       } else {
                         edit(e);
                       }
                     },
                     itemBuilder: (_) => [
+                      if (e.username.isNotEmpty)
+                        PopupMenuItem(
+                          value: 'copyUser',
+                          child: Text(tr('نسخ اسم المستخدم', 'Copy username')),
+                        ),
                       PopupMenuItem(
                         value: 'edit',
                         child: Text(tr('تعديل', 'Edit')),
@@ -764,23 +1018,32 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     );
   }
 
-  Widget _stat(String label, int number, IconData icon) => Card(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-      child: Column(
-        children: [
-          Icon(icon, color: const Color(0xFF55D6B3)),
-          const SizedBox(height: 8),
-          Text(
-            '$number',
-            style: const TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
-          ),
-          Text(
-            label,
-            style: const TextStyle(fontSize: 12),
-            textAlign: TextAlign.center,
-          ),
-        ],
+  Widget _stat(
+    String label,
+    int number,
+    IconData icon, {
+    VoidCallback? onTap,
+  }) => Card(
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+        child: Column(
+          children: [
+            Icon(icon, color: const Color(0xFF55D6B3)),
+            const SizedBox(height: 8),
+            Text(
+              '$number',
+              style: const TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
+            ),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 12),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -824,17 +1087,20 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       ),
       Card(
         child: ListTile(
-          leading: const Icon(Icons.file_download_outlined),
-          title: Text(tr('تصدير نسخة مشفرة', 'Export encrypted backup')),
+          leading: const Icon(Icons.key_outlined),
+          title: Text(
+            tr('تغيير كلمة المرور الرئيسية', 'Change master password'),
+          ),
           subtitle: Text(
             tr(
-              'تحتاج كلمة المرور الرئيسية لاستعادتها',
-              'Master password required to restore',
+              'يتطلب كلمة المرور الحالية؛ البيانات تبقى مشفرة',
+              'Requires the current password; data stays encrypted',
             ),
           ),
-          onTap: busy ? null : backup,
+          onTap: busy ? null : changeMasterPassword,
         ),
       ),
+      backupCenter(canExport: true),
       Card(
         child: ListTile(
           leading: const Icon(Icons.timer_outlined),
@@ -884,7 +1150,11 @@ class GeneratorPanel extends StatefulWidget {
 
 class _GeneratorPanelState extends State<GeneratorPanel> {
   double length = 24;
-  bool lower = true, upper = true, digits = true, symbols = true;
+  bool lower = true,
+      upper = true,
+      digits = true,
+      symbols = true,
+      excludeAmbiguous = false;
   String password = '';
   String tr(String a, String e) => widget.arabic ? a : e;
   @override
@@ -906,6 +1176,7 @@ class _GeneratorPanelState extends State<GeneratorPanel> {
           upper: upper,
           digits: digits,
           symbols: symbols,
+          excludeAmbiguous: excludeAmbiguous,
         ),
       ),
     );
@@ -921,6 +1192,14 @@ class _GeneratorPanelState extends State<GeneratorPanel> {
         style: Theme.of(
           context,
         ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(height: 6),
+      Text(
+        tr(
+          'توليد عشوائي محلي دون إنترنت',
+          'Secure random generation • offline',
+        ),
+        style: const TextStyle(color: Color(0xFF5CE1C2)),
       ),
       const SizedBox(height: 12),
       Card(
@@ -965,6 +1244,17 @@ class _GeneratorPanelState extends State<GeneratorPanel> {
             generate();
           },
         ),
+      SwitchListTile(
+        title: Text(
+          tr('استبعاد الأحرف المتشابهة', 'Exclude ambiguous characters'),
+        ),
+        subtitle: const Text('I l 1 O 0 o'),
+        value: excludeAmbiguous,
+        onChanged: (v) {
+          excludeAmbiguous = v;
+          generate();
+        },
+      ),
       FilledButton.icon(
         onPressed: generate,
         icon: const Icon(Icons.refresh),
@@ -988,7 +1278,13 @@ class _GeneratorPanelState extends State<GeneratorPanel> {
 class EntryEditor extends StatefulWidget {
   final bool arabic;
   final VaultEntry? entry;
-  const EntryEditor({super.key, required this.arabic, this.entry});
+  final String? generated;
+  const EntryEditor({
+    super.key,
+    required this.arabic,
+    this.entry,
+    this.generated,
+  });
   @override
   State<EntryEditor> createState() => _EntryEditorState();
 }
@@ -1006,7 +1302,7 @@ class _EntryEditorState extends State<EntryEditor> {
     title = TextEditingController(text: e?.title);
     url = TextEditingController(text: e?.url);
     user = TextEditingController(text: e?.username);
-    password = TextEditingController(text: e?.password);
+    password = TextEditingController(text: e?.password ?? widget.generated);
     category = TextEditingController(text: e?.category);
     notes = TextEditingController(text: e?.notes);
     favorite = e?.favorite ?? false;
@@ -1032,8 +1328,8 @@ class _EntryEditorState extends State<EntryEditor> {
       controller: c,
       maxLength: max,
       obscureText: secret && !show,
-      enableSuggestions: !secret,
-      autocorrect: !secret,
+      enableSuggestions: false,
+      autocorrect: false,
       validator: (v) => required && (v == null || v.trim().isEmpty)
           ? tr('مطلوب', 'Required')
           : null,
@@ -1123,5 +1419,277 @@ class _EntryEditorState extends State<EntryEditor> {
         ],
       ),
     ),
+  );
+}
+
+class MasterPasswordDialog extends StatefulWidget {
+  final bool arabic;
+  const MasterPasswordDialog({super.key, required this.arabic});
+
+  @override
+  State<MasterPasswordDialog> createState() => _MasterPasswordDialogState();
+}
+
+class _MasterPasswordDialogState extends State<MasterPasswordDialog> {
+  final current = TextEditingController();
+  final replacement = TextEditingController();
+  final confirm = TextEditingController();
+  final form = GlobalKey<FormState>();
+  String tr(String ar, String en) => widget.arabic ? ar : en;
+
+  @override
+  void dispose() {
+    current.dispose();
+    replacement.dispose();
+    confirm.dispose();
+    super.dispose();
+  }
+
+  Widget field(
+    TextEditingController controller,
+    String label,
+    String? Function(String?) validate,
+  ) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: TextFormField(
+      controller: controller,
+      decoration: InputDecoration(labelText: label),
+      maxLength: 1024,
+      obscureText: true,
+      autocorrect: false,
+      enableSuggestions: false,
+      validator: validate,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('تغيير كلمة المرور الرئيسية', 'Change master password')),
+    content: SingleChildScrollView(
+      child: Form(
+        key: form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              tr(
+                'لا يمكن استرجاع كلمة المرور. النسخ الاحتياطية القديمة تبقى مرتبطة بكلمتها القديمة.',
+                'Passwords cannot be recovered. Existing backups retain their old password.',
+              ),
+            ),
+            const SizedBox(height: 16),
+            field(
+              current,
+              tr('الحالية', 'Current password'),
+              (v) => v == null || v.isEmpty ? tr('مطلوب', 'Required') : null,
+            ),
+            field(
+              replacement,
+              tr('الجديدة', 'New password'),
+              (v) => v == null || v.length < 14 || v == current.text
+                  ? tr(
+                      'عبارة جديدة ومختلفة من 14 حرفًا على الأقل',
+                      'Use a different passphrase of at least 14 characters',
+                    )
+                  : null,
+            ),
+            field(
+              confirm,
+              tr('تأكيد الجديدة', 'Confirm new password'),
+              (v) => v != replacement.text
+                  ? tr('غير متطابقة', 'Does not match')
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr('إلغاء', 'Cancel')),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (form.currentState!.validate()) {
+            Navigator.pop(context, (current.text, replacement.text));
+          }
+        },
+        child: Text(tr('تغيير', 'Change')),
+      ),
+    ],
+  );
+}
+
+/// User-controlled Android document picker, not an automatic Drive sync engine.
+class BackupCenter extends StatelessWidget {
+  final bool arabic, busy;
+  final DateTime? lastWrittenAt;
+  final bool verified;
+  final VoidCallback? onExport, onVerify, onRestore;
+  const BackupCenter({
+    super.key,
+    required this.arabic,
+    required this.busy,
+    this.lastWrittenAt,
+    this.verified = false,
+    this.onExport,
+    this.onVerify,
+    this.onRestore,
+  });
+  String tr(String ar, String en) => arabic ? ar : en;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.cloud_outlined,
+                color: Color(0xFF5CE1C2),
+                size: 30,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  tr('مركز النسخ الاحتياطي', 'Backup center'),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            tr(
+              'Google Drive أو التخزين المحلي. اختر الوجهة من نافذة Android إن كانت متاحة. يُحفظ ملف مشفر فقط.',
+              'Google Drive or local storage. Choose an available destination in the Android picker. Only encrypted data is written.',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            tr(
+              'نسخ يدوي • لا مزامنة تلقائية',
+              'Manual backup • No automatic sync',
+            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: const Color(0xFF5CE1C2)),
+          ),
+          const SizedBox(height: 12),
+          if (onExport != null)
+            FilledButton.icon(
+              onPressed: busy ? null : onExport,
+              icon: const Icon(Icons.cloud_upload_outlined),
+              label: Text(tr('إنشاء نسخة مشفرة', 'Create encrypted backup')),
+            ),
+          OutlinedButton.icon(
+            onPressed: busy ? null : onVerify,
+            icon: const Icon(Icons.fact_check_outlined),
+            label: Text(tr('التحقق من نسخة مشفرة', 'Verify encrypted backup')),
+          ),
+          if (onRestore != null)
+            OutlinedButton.icon(
+              onPressed: busy ? null : onRestore,
+              icon: const Icon(Icons.restore),
+              label: Text(tr('استيراد نسخة مشفرة', 'Restore encrypted backup')),
+            ),
+          if (onRestore == null)
+            Text(
+              tr(
+                'الاستعادة متاحة قبل إنشاء خزنة جديدة فقط.',
+                'Restore is available only before creating a new vault.',
+              ),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (lastWrittenAt != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              tr(
+                    'آخر كتابة للملف في هذه الجلسة: ',
+                    'Last file write this session: ',
+                  ) +
+                  MaterialLocalizations.of(
+                    context,
+                  ).formatTimeOfDay(TimeOfDay.fromDateTime(lastWrittenAt!)),
+            ),
+            Text(
+              tr(
+                'تحقق من اكتمال رفع Drive في تطبيق Google Drive نفسه.',
+                'Check Drive upload completion in the Google Drive app.',
+              ),
+            ),
+          ],
+          if (verified)
+            Text(
+              tr(
+                'نجح التحقق من نسخة خلال هذه الجلسة',
+                'A backup was verified this session',
+              ),
+            ),
+          const SizedBox(height: 8),
+          Text(
+            tr(
+              'احتفظ بكلمة مرور النسخة. لا يمكن استرجاعها عبر حساب Google.',
+              'Keep the backup password. Your Google account cannot recover it.',
+            ),
+            style: const TextStyle(color: Colors.orangeAccent),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class ConfirmPasswordDialog extends StatefulWidget {
+  final bool arabic;
+  final String title;
+  const ConfirmPasswordDialog({
+    super.key,
+    required this.arabic,
+    required this.title,
+  });
+  @override
+  State<ConfirmPasswordDialog> createState() => _ConfirmPasswordDialogState();
+}
+
+class _ConfirmPasswordDialogState extends State<ConfirmPasswordDialog> {
+  final controller = TextEditingController();
+  String tr(String ar, String en) => widget.arabic ? ar : en;
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      controller: controller,
+      autofocus: true,
+      maxLength: 1024,
+      obscureText: true,
+      enableSuggestions: false,
+      autocorrect: false,
+      decoration: InputDecoration(
+        labelText: tr('كلمة المرور الرئيسية', 'Master password'),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr('إلغاء', 'Cancel')),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, controller.text),
+        child: Text(tr('تأكيد', 'Confirm')),
+      ),
+    ],
   );
 }

@@ -190,4 +190,143 @@ void main() {
       throwsA(isA<VaultFailure>()),
     );
   });
+  test(
+    'ambiguous-character option keeps chosen sets and excludes lookalikes',
+    () {
+      for (var i = 0; i < 30; i++) {
+        final p = generatePassword(
+          const PasswordOptions(length: 32, excludeAmbiguous: true),
+        );
+        expect(p.length, 32);
+        expect(p, isNot(contains(RegExp('[Il1O0o]'))));
+        expect(p, contains(RegExp('[a-z]')));
+        expect(p, contains(RegExp('[A-Z]')));
+        expect(p, contains(RegExp('[0-9]')));
+        expect(p, contains(RegExp(r'[^a-zA-Z0-9]')));
+      }
+    },
+  );
+
+  test('throttle starts after third failure, caps and resets', () {
+    final delay = UnlockThrottle();
+    final now = DateTime.utc(2026, 1, 1);
+    delay.failure(now);
+    delay.failure(now);
+    expect(delay.remainingSeconds(now), 0);
+    delay.failure(now);
+    expect(delay.remainingSeconds(now), 2);
+    expect(
+      delay.remainingSeconds(now.add(const Duration(milliseconds: 1001))),
+      1,
+    );
+    expect(delay.remainingSeconds(now.add(const Duration(seconds: 2))), 0);
+    for (var i = 0; i < 30; i++) {
+      delay.failure(now);
+    }
+    expect(delay.remainingSeconds(now), 30);
+    delay.success();
+    expect(delay.remainingSeconds(now), 0);
+  });
+
+  test(
+    'password change rewraps old format and persists without losing records',
+    () async {
+      const replacement = 'synthetic only replacement phrase';
+      final dir = await Directory.systemTemp.createTemp('keyvault-change-');
+      final store = VaultStore(File('${dir.path}/vault.kv'));
+      try {
+        await store.persist(original, createOnly: true);
+        final old = await VaultCrypto.unlock(await store.load(), pass);
+        final key = old.keyForBiometrics();
+        old.lock();
+        try {
+          final next = await VaultCrypto.changePassword(
+            await store.load(),
+            pass,
+            replacement,
+          );
+          expect(next.id, original.id);
+          expect(next.salt, isNot(original.salt));
+          expect(next.wrappedKey.nonce, isNot(original.wrappedKey.nonce));
+          expect(next.payload.cipherText, original.payload.cipherText);
+          await store.persist(next);
+          final changed = await VaultCrypto.unlock(
+            await store.load(),
+            replacement,
+          );
+          expect(changed.entries.single.toJson(), entry.toJson());
+          changed.lock();
+          await expectLater(
+            VaultCrypto.unlock(await store.load(), pass),
+            throwsA(isA<VaultFailure>()),
+          );
+          final device = await VaultCrypto.unlockWithKey(
+            await store.load(),
+            key,
+          );
+          expect(device.entries.single.toJson(), entry.toJson());
+          device.lock();
+          final oldBackup = await VaultCrypto.unlock(original, pass);
+          expect(oldBackup.entries.single.toJson(), entry.toJson());
+          oldBackup.lock();
+        } finally {
+          wipe(key);
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'incorrect current or invalid replacement cannot change vault',
+    () async {
+      final before = original.encode();
+      await expectLater(
+        VaultCrypto.changePassword(
+          original,
+          'incorrect synthetic passphrase',
+          'replacement synthetic phrase',
+        ),
+        throwsA(isA<VaultFailure>()),
+      );
+      await expectLater(
+        VaultCrypto.changePassword(original, pass, 'short'),
+        throwsA(isA<VaultFailure>()),
+      );
+      await expectLater(
+        VaultCrypto.changePassword(original, pass, pass),
+        throwsA(isA<VaultFailure>()),
+      );
+      expect(original.encode(), before);
+    },
+  );
+
+  test('reusedEntryIds flags matching entries, not unique ones', () {
+    VaultEntry record(String password) => VaultEntry(
+      id: newId(),
+      title: 'Sample',
+      url: '',
+      username: '',
+      password: password,
+      category: '',
+      notes: '',
+    );
+    final first = record('synthetic duplicate');
+    final second = record('synthetic duplicate');
+    final third = record('unique synthetic password');
+    expect(reusedEntryIds([first, second, third]), {first.id, second.id});
+  });
+  test('actual v0.1.0 synthetic export is readable after upgrade', () async {
+    final envelope = VaultEnvelope.decode(
+      await File('test/fixtures/v010.json').readAsString(),
+    );
+    final session = await VaultCrypto.unlock(
+      envelope,
+      'synthetic integration passphrase',
+    );
+    expect(session.entries.single.title, 'Fixture site');
+    expect(session.entries.single.password, 'fictional password only');
+    session.lock();
+  });
 }
