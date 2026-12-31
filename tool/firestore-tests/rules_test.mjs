@@ -38,6 +38,16 @@ try {
   await fail(updateDoc(ref(bob),{envelope:'third',revision:3}));
   await fail(deleteDoc(ref(alice)));
   await fail(setDoc(doc(alice,'unrelated','data'),{x:1}));
+  const block=db=>doc(db,'sitrkeyDeletionBlocks','alice');
+  await fail(setDoc(block(alice),{blocked:true}));
+  await env.withSecurityRulesDisabled(async ctx=>setDoc(block(ctx.firestore()),{blocked:true}));
+  await fail(getDoc(block(alice)));
+  await fail(deleteDoc(block(alice)));
+  await fail(getDoc(ref(alice)));
+  await fail(updateDoc(ref(alice),{envelope:'blocked',revision:3}));
+  await env.withSecurityRulesDisabled(async ctx=>deleteDoc(ref(ctx.firestore())));
+  await fail(setDoc(ref(alice),data));
+  await pass(setDoc(doc(bob,'sitrkeyVaults','bob'),data));
   // Same REST fields and conditional writes as the Android transport.
   // Local demo emulator only: never use mock tokens against production.
   const url='http://127.0.0.1:8087/v1/projects/demo-sitrkey/databases/(default)/documents/sitrkeyVaults/rest-user';

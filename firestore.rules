@@ -4,7 +4,8 @@ service cloud.firestore {
     match /sitrkeyVaults/{uid} {
       function owner() {
         return request.auth != null && request.auth.uid == uid
-          && request.auth.token.email_verified == true;
+          && request.auth.token.email_verified == true
+          && !exists(/databases/$(database)/documents/sitrkeyDeletionBlocks/$(uid));
       }
       function validSnapshot() {
         let d = request.resource.data;
@@ -21,6 +22,11 @@ service cloud.firestore {
         && request.resource.data.vaultId == resource.data.vaultId
         && request.resource.data.revision == resource.data.revision + 1;
       allow list, delete: if false;
+    }
+    // Admin-only deletion hold. Prevents even a still-valid cached ID token
+    // from reading or recreating a vault while a deletion request is fulfilled.
+    match /sitrkeyDeletionBlocks/{uid} {
+      allow read, write: if false;
     }
     match /{document=**} {
       allow read, write: if false;

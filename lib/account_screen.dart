@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'account.dart';
 
 /// Independent top-level screen: the vault is locked and unmounted before this
@@ -173,6 +174,24 @@ class _AccountScreenState extends State<AccountScreen>
       });
     }
   });
+  Future<void> privacy() async {
+    // Open only the fixed public privacy/deletion resource, even when signed out.
+    try {
+      await const MethodChannel(
+        'dev.keyvault.app/native',
+      ).invokeMethod<bool>('openPrivacy');
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => notice = tr(
+            'تعذر فتح المتصفح. افتح الرابط: https://galalmohammed20.github.io/KeyVault/privacy.html',
+            'Could not open browser. Visit https://galalmohammed20.github.io/KeyVault/privacy.html',
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
@@ -333,6 +352,23 @@ class _AccountScreenState extends State<AccountScreen>
                         ),
                       ),
                   ],
+                  const Divider(),
+                  OutlinedButton.icon(
+                    onPressed: privacy,
+                    icon: const Icon(Icons.privacy_tip_outlined),
+                    label: Text(
+                      tr(
+                        'الخصوصية وطلب حذف الحساب والبيانات',
+                        'Privacy and account/data deletion request',
+                      ),
+                    ),
+                  ),
+                  Text(
+                    tr(
+                      'يمكنك طلب حذف حساب SitrKey ونسخته السحابية حتى بعد إلغاء تثبيت التطبيق. لا يؤدي الطلب إلى مسح الخزنة المحلية أو ملفات النسخ التي صدّرتها بنفسك.',
+                      'Request deletion of your SitrKey account and cloud copy even after uninstalling the app. This does not erase your local vault or files you exported yourself.',
+                    ),
+                  ),
                   if (notice != null)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),

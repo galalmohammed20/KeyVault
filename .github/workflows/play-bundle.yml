@@ -1,0 +1,90 @@
+name: Android App Bundle (Play internal testing only)
+"on":
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sitrkey-play-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Flutter
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.35.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = adc901062556672b4138e18a4dc62a4be8f4b3c2
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Restore dependencies, analyze and test
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
+          flutter test --no-pub --reporter expanded
+          python3 -B tool/test_ci_helpers.py -v
+          python3 -B tool/test_play_bundle.py -v
+      - name: Configure SDK 36
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+      - name: Build configured unsigned release AAB
+        env:
+          KEYVAULT_FIREBASE_JSON: ${{ secrets.KEYVAULT_FIREBASE_JSON }}
+          SITRKEY_PLAY_UNSIGNED: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          config="$RUNNER_TEMP/sitrkey-defines.json"
+          trap 'rm -f "$config"' EXIT
+          python3 tool/prepare_firebase_config.py "$config"
+          unset KEYVAULT_FIREBASE_JSON
+          flutter build appbundle --release --no-pub --target-platform android-arm,android-arm64,android-x64 --dart-define-from-file="$config"
+      - name: Verify AAB, manifest, 16 KiB bundle and ELF alignment
+        run: |
+          set -euo pipefail
+          bundle=build/app/outputs/bundle/release/app-release.aab
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$bundle"
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump config --bundle="$bundle" > "$RUNNER_TEMP/sitrkey-bundle-config.txt"
+          grep -Fq PAGE_ALIGNMENT_16K "$RUNNER_TEMP/sitrkey-bundle-config.txt"
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle="$bundle" > "$RUNNER_TEMP/sitrkey-manifest.xml"
+          python3 - "$RUNNER_TEMP/sitrkey-manifest.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          ns = '{http://schemas.android.com/apk/res/android}'
+          assert root.attrib['package'] == 'dev.galal.keyvault'
+          assert int(root.attrib[ns+'versionCode']) == 7
+          assert root.attrib[ns+'versionName'] == '0.6.0'
+          assert int(root.find('uses-sdk').attrib[ns+'targetSdkVersion']) >= 36
+          assert root.find('application').attrib.get(ns+'debuggable','false') == 'false'
+          print('Manifest package, version, target SDK and release mode verified.')
+          PY
+          python3 -B tool/check_play_bundle.py "$bundle"
+      - name: Sign AAB with separate Play upload key
+        env:
+          SITRKEY_UPLOAD_P12_BASE64: ${{ secrets.SITRKEY_UPLOAD_P12_BASE64 }}
+          SITRKEY_UPLOAD_PASSWORD: ${{ secrets.SITRKEY_UPLOAD_PASSWORD }}
+          SITRKEY_UPLOAD_SHA256: ${{ vars.SITRKEY_UPLOAD_SHA256 }}
+        run: |
+          set -euo pipefail
+          mkdir artifact
+          bash tool/sign_play_bundle.sh build/app/outputs/bundle/release/app-release.aab artifact/SitrKey-v0.6.0-PLAY-INTERNAL.aab
+          cd artifact
+          sha256sum SitrKey-v0.6.0-PLAY-INTERNAL.aab > SHA256SUMS.txt
+          printf '%s\n' 'Internal testing only. Verify Play App Signing certificate and Firebase fingerprints before installation. Use synthetic vault data only. Not automatically published.' > READ_ME.txt
+      - name: Upload verified bundle artifact only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: SitrKey-v0.6.0-PLAY-INTERNAL
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 14

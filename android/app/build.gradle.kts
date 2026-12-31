@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "dev.galal.keyvault"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = maxOf(36, flutter.compileSdkVersion)
     // No project native C/C++ code; Flutter provides the engine.
 
     compileOptions {
@@ -25,16 +25,16 @@ android {
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = maxOf(36, flutter.targetSdkVersion)
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Only the Play workflow produces an unsigned bundle for isolated signing.
+            signingConfig = if (System.getenv("SITRKEY_PLAY_UNSIGNED") == "1") null
+                else signingConfigs.getByName("debug")
         }
     }
 }

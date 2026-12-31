@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -48,6 +49,12 @@ class MainActivity : FlutterFragmentActivity() {
                 try {
                     when(call.method) {
                         "directory" -> result.success(filesDir.absolutePath)
+                        "openPrivacy" -> {
+                            // Fixed HTTPS resource only. No account, token, or vault data in the URL.
+                            startActivity(Intent(Intent.ACTION_VIEW,
+                                Uri.parse("https://galalmohammed20.github.io/KeyVault/privacy.html")))
+                            result.success(true)
+                        }
                         "bioHas" -> {
                             val id = id(call)
                             result.success(available() && prefs.contains(id) && keyStore().containsAlias(alias(id)))

@@ -95,6 +95,28 @@ Future<void> enter(WidgetTester t, String pass) async {
 }
 
 void main() {
+  testWidgets('privacy and deletion request is accessible while signed out', (
+    t,
+  ) async {
+    final gateway = FakeGateway()..configured = false;
+    MethodCall? call;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (value) async {
+          call = value;
+          return true;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    await show(t, gateway, () {});
+    await t.pumpAndSettle();
+    await tap(t, 'Privacy and account/data deletion request');
+    expect(call?.method, 'openPrivacy');
+    expect(call?.arguments, isNull);
+    expect(gateway.opened, 0);
+  });
+
   test(
     'cloud config requires complete Firebase configuration and separate web client ID',
     () {
