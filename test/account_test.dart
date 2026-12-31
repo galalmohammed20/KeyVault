@@ -206,7 +206,7 @@ void main() {
       );
       await t.tap(find.byTooltip('Optional account'));
       await t.pumpAndSettle();
-      expect(find.text('KeyVault account'), findsOneWidget);
+      expect(find.text('SitrKey account'), findsOneWidget);
       expect(find.text('synthetic master secret'), findsNothing);
       await t.tap(find.byTooltip('Return to vault'));
       await t.pump();

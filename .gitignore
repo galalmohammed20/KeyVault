@@ -60,3 +60,9 @@ key.properties
 
 *.p12
 *.pfx
+
+# Sync binding and optional local test runner caches
+sitrkey-sync-v1.json
+sitrkey-sync-v1.json.tmp-*
+node_modules/
+.firebase/

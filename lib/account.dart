@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'sync.dart';
 
 /// Account identity only. No access to the local vault, encryption keys,
 /// master password, backups, or stored account credentials.
@@ -90,6 +91,27 @@ class FirebaseAccountGateway implements AccountGateway {
         : Firebase.app();
     return _auth = FirebaseAuth.instanceFor(app: app);
   }
+
+  /// Explicit sync only: obtain a verified Firebase identity and a fresh
+  /// ID token. The master password and vault data never enter this gateway.
+  Future<SyncIdentity> syncIdentity() => _serial(() async {
+    final auth = await _initialize();
+    final previous = await auth.authStateChanges().first;
+    if (previous == null) throw const SyncFailure('signin');
+    await previous.reload();
+    final user = auth.currentUser;
+    if (user == null ||
+        user.uid != previous.uid ||
+        !user.emailVerified ||
+        user.email == null) {
+      throw const SyncFailure('signin');
+    }
+    final token = await user.getIdToken(true);
+    if (token == null || auth.currentUser?.uid != user.uid) {
+      throw const SyncFailure('signin');
+    }
+    return SyncIdentity(config.projectId, user.uid, user.email!, token);
+  });
 
   @override
   Future<CloudProfile?> open() => _serial(() async {

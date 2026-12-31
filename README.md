@@ -1,9 +1,22 @@
-# KeyVault | Android password vault
+# SitrKey | Android password vault
 
-**Educational security engineering prototype · v0.4.1**
+<img src="assets/brand/sitrkey_mark.png" alt="SitrKey mark" width="90">
+
+**Your keys. Your privacy.**
+
+Formerly KeyVault.
+
+**Educational security engineering prototype · v0.5.0**
 A bilingual Flutter application for generating unique passwords and keeping account details in an encrypted local vault. No account or remote server is required.
 
 > **Not production-ready or independently audited. Use synthetic credentials only.** Use a reputable reviewed password manager for real accounts until this project has been independently reviewed and tested on physical devices.
+
+## What's new in 0.5.0
+- New **SitrKey** name, original brand mark, launcher icon and midnight/teal visual identity.
+- Optional, on-demand encrypted snapshot synchronization with Cloud Firestore and verified Firebase identity. No cloud upload from sign-in alone; explicit preview, account confirmation and vault password required.
+- Version-conditional cloud writes, per-account local binding and shared ciphertext baseline to stop conflicting changes rather than silently overwrite; restore to a device with no local vault. The app does not merge divergent snapshots, delete cloud copies or perform background sync.
+- App ID `dev.galal.keyvault`, the established stable signing configuration, local vault format and Android Keystore binding remain unchanged. No new Flutter runtime dependencies.
+- Read [sync and Firebase rules setup (Arabic)](docs/SYNC_AR.md) before trying cloud sync. Test data only.
 
 ## What's new in 0.4.1
 - CI offers an opt-in, main-branch manual dispatch to build an Android APK using your Firebase client configuration and re-sign it with a stable **test** certificate from GitHub Secrets. Default push builds remain unconfigured and debug-signed.
@@ -41,7 +54,7 @@ A bilingual Flutter application for generating unique passwords and keeping acco
 - Export encrypted backup with Android's file picker; restore only into an empty vault after authenticating the backup with its master password.
 
 ## Run locally
-Requirements: Flutter 3.35.7 / Dart 3.9.2 or compatible Flutter; working Android SDK, JDK and Gradle toolchain. The first dependency/build step needs internet. Vault runtime is local; optional account authentication requires supported network and Firebase configuration.
+Requirements: Flutter 3.35.7 / Dart 3.9.2 or compatible Flutter; working Android SDK, JDK and Gradle toolchain. The first dependency/build step needs internet. Vault runtime is local; optional account authentication and encrypted sync require supported network, configured Firebase and the latter requires restrictive Firestore rules.
 
 From this folder in a terminal:
 ```powershell
@@ -72,7 +85,7 @@ Flutter UI (AR/EN) -> VaultSession -> VaultCrypto -> VaultStore
 Read [Threat model and crypto design](docs/SECURITY.md), [Test results](docs/TEST_RESULTS.md), and [Arabic setup / phone checklist](docs/START_AR.md).
 
 ## Scope
-No automatic sync, account-based vault recovery, autofill service, password history, recovery service, breach APIs, AI access, or shared vaults. Language setting is session-only. Biometric unlock is device-bound and not part of a portable backup. Losing the master password and all usable recovery routes can make the encrypted data unrecoverable.
+No automatic background sync, conflict merging, in-app cloud deletion, account-based vault recovery, autofill service, password history, recovery service, breach APIs, AI access, or shared vaults. Language setting is session-only. Biometric unlock is device-bound and not part of a portable backup. Losing the master password and all usable recovery routes can make the encrypted data unrecoverable.
 
 ## References
 - [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html)
@@ -81,4 +94,4 @@ No automatic sync, account-based vault recovery, autofill service, password hist
 - [Dart cryptography](https://pub.dev/packages/cryptography)
 
 ## GitHub Actions: test APK
-The workflow **Android APK (test only)** builds for Android ARM64 on pushes to main or manual dispatch. It runs static analysis and tests first, verifies the package signature and checks that the APK has the expected INTERNET permission for optional auth. Only a successful run provides an artifact named `KeyVault-v0.4.1-OFFLINE-TEST-arm64` (default) or `KeyVault-v0.4.1-AUTH-TEST-arm64` (configured manual build); open the run's Artifacts section, download the ZIP while signed in, extract the APK and compare SHA-256 with SHA256SUMS.txt. Retention is 14 days. The runner may produce a new debug signing key on each run. Do not use these builds with real data or uninstall a data-bearing app to resolve a signature mismatch. Version 0.1.0 CI and test pre-release succeeded. Version 0.4.1 must pass its own CI. Default CI builds have no live Firebase configuration; a configured manual build requires the secrets and expected certificate in the setup guide. See the test report for exact verification status.
+The workflow **Android APK (test only)** builds for Android ARM64 on pushes to main or manual dispatch. It runs static analysis and tests first, verifies the package signature and checks that the APK has the expected INTERNET permission for optional auth. Only a successful run provides an artifact named `SitrKey-v0.5.0-OFFLINE-TEST-arm64` (default) or `SitrKey-v0.5.0-AUTH-TEST-arm64` (configured manual build); open the run's Artifacts section, download the ZIP while signed in, extract the APK and compare SHA-256 with SHA256SUMS.txt. Retention is 14 days. The runner may produce a new debug signing key on each run. Do not use these builds with real data or uninstall a data-bearing app to resolve a signature mismatch. v0.4.1 was built and released; its APK installed and Google sign-in, offline vault, biometric unlock and backup verification were reported successful on the owner’s phone. v0.5.0 needs its own CI and device tests. Default CI builds have no live Firebase configuration; a configured manual build requires the secrets and expected certificate in the setup guide. See the test report for exact verification status.

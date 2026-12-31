@@ -1,15 +1,15 @@
-# KeyVault v0.4.1 — CI signing preview
+# SitrKey v0.5.0 — verification report (30 Dec 2026)
 
-Date: 2026-12-30. Educational preview. No production assurance.
+## Verified on the isolated Linux development environment
+- Flutter **3.35.7** at adc901062556672b4138e18a4dc62a4be8f4b3c2, Dart 3.9.2; dependency lockfile unchanged from v0.4.1.
+- `flutter pub get --enforce-lockfile`: success.
+- `flutter analyze --no-pub`: no issues found.
+- `flutter test --no-pub --reporter expanded`: **49/49 passed**, including 11 new sync-engine tests and 2 UI tests; legacy encryption, backup, account, and v0.1.0 fixture tests remain green. Tested initial upload, restore only into empty storage, wrong master password, local/cloud change directions, no common baseline, cross-account conflicts, concurrent changes, cancellation, ambiguous network write recovery, strict metadata validation, no sync at startup and explicit preview cancellation.
+- **28/28 Firestore rule and REST protocol checks passed** using the local Firestore Emulator v1.19.8, Java 21, Node 24, Firebase rules-test harness under `tool/firestore-tests`, isolated project `demo-sitrkey`. The emulator verified owner-only access, verified email, anonymous/cross-account rejection, allowed fields and size, revision restrictions, denial of list/delete and unrelated access, atomic REST commit preconditions (initial create, conditional update, stale write rejection). The initial PATCH approach was rejected by the emulator on conditional update; the final implementation uses the tested atomic POST commit protocol. The final packaged harness passed against the local JAR with exit code zero. Node tests use equivalent REST requests against a local emulator, **not** an end-to-end production Dart HTTPS connection.
+- `python3 -B tool/test_ci_helpers.py -v`: **9/9 passed**. Stable signing helper, credential variable names, package ID, Android Gradle application configuration and old vault crypto/Keystore identifiers are unchanged. APK artifact names and release version updated. Android XML parsed; launcher PNGs generated at the five existing densities. The Flutter mark is a checked 384×384 transparent PNG.
+- v0.4.1 (previous version) was published and installed on the owner's phone. The owner reported Google sign-in, local record save/offline reopen, biometric unlock and encrypted backup verification worked. This is prior device feedback, not a claim that v0.5.0 has passed device tests.
 
-## Executed
-- Python CI-helper tests: **9/9 passed**. They cover extraction of the exact Android package and web OAuth client ID, cross-project and ambiguous/missing config rejection, sanitization/private temp output, and simulated signing with missing/wrong/multiple signer guards and cleanup.
-- GitHub workflow YAML parsed, and all embedded Bash steps and signing helper passed Bash syntax checks.
-- Real Android Build Tools 35.0.0 were obtained from the official SDK archive and checked against its repository checksum. A synthetic minimal APK (not the KeyVault app) was signed with a disposable initial key and then re-signed via the new helper with a separate synthetic 3072-bit PKCS12 key. Real apksigner verified one signer and the expected SHA-256 certificate (v1/v2/v3 signatures). A second run with a deliberately wrong expected SHA-256 was rejected without producing an output. Temporary decoded test key directories were removed in both cases. No real signing key or Firebase project config was accessed.
-- Application Dart files, Flutter test files, Gradle app configuration, Android manifest, dependency lock and local vault format are byte-identical to v0.4.0, where 36/36 Flutter tests passed and analysis was clean. The Flutter version number alone was changed to 0.4.1+5 for this CI update. CI re-runs the Flutter checks before building; they have not been re-executed for this exact version here.
-
-## Not verified
-- Not yet pushed to GitHub, no real GitHub Secrets are configured/inspected from here, actual KeyVault APK build and its re-signing on Actions have not run, and live Firebase login/email/Google native behavior are untested. No synchronization is implemented. Do not use real vault credentials.
-- The actual signer certificate must match the test certificate registered with Firebase. Keep the key privately backed up, use a separate test installation if the earlier temporary debug APK signature is incompatible, and never uninstall a data-bearing app just to bypass signing mismatch.
-
-See [GitHub auth setup](GITHUB_AUTH_AR.md), [v0.4.0 report](TEST_RESULTS_v0.4.0.md), and [security design](SECURITY.md).
+## Not verified yet
+- The actual v0.5.0 Android APK has not been built here or signed with the owner's key. GitHub Actions must pass its own tests and build both the unconfigured preview and the configured stable-signed preview. Do not install the debug-signed offline artifact over the auth preview.
+- No real Firebase project, Firestore database, or owner credentials were accessed or modified. The owner must configure restrictive Firestore rules before sync. Real Firebase API behavior, two-device synchronization, identity switching, network interruption, and in-place APK update/biometric persistence require test-device verification.
+- No background automatic sync, conflict merging, in-app remote deletion, password recovery, production assurance or independent security review. All testing is synthetic. Do not use real vault credentials.

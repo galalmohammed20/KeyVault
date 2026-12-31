@@ -26,11 +26,11 @@ Base64 **ترميز وليس تشفيرًا**. لا تطبع القيمة أو �
 - `KEYVAULT_SIGNING_SHA256` = بصمة SHA256 العامة التي سجلتها في Firebase، كاملة مع النقطتين أو بدونهما.
 
 ## 3. البناء
-- ادفع تحديث المصدر v0.4.1 بعد مراجعة التغييرات. Push إلى main يشغل اختبار Offline تلقائيًا دون استخدام أي أسرار.
+- ادفع تحديث المصدر v0.5.0 بعد مراجعة التغييرات. Push إلى main يشغل اختبار Offline تلقائيًا دون استخدام أي أسرار.
 - افتح Actions → Android APK (test only) → Run workflow. اختر main، فعّل **cloud_auth** ثم Run workflow. هذا فقط يستخدم الأسرار.
 - يستخرج المساعد البرمجي بيانات Firebase من ملف JSON، ويتحقق من package name وWeb OAuth client ID. لا يطبع القيم. يستدعي Flutter مع Dart defines ويجري الاختبارات.
 - بعد اكتمال Gradle/Flutter، تُستخدم أسرار المفتاح في خطوة التوقيع فقط لإعادة توقيع APK، ثم يحذف الملف المؤقت ويقارن شهادة المخرج ببصمة SHA256 المسجلة. لا يصل سر المفتاح إلى خطوة بناء Gradle أو الرفع. لا يتم نشر Release تلقائيًا.
-- عند النجاح، نزّل Artifact باسم `KeyVault-v0.4.1-AUTH-TEST-arm64` وافحص `SHA256SUMS.txt`. لا تخلطه بملف `KeyVault-v0.4.1-OFFLINE-TEST-arm64` غير المهيأ.
+- عند النجاح، نزّل Artifact باسم `SitrKey-v0.5.0-AUTH-TEST-arm64` وافحص `SHA256SUMS.txt`. لا تخلطه بملف `SitrKey-v0.5.0-OFFLINE-TEST-arm64` غير المهيأ.
 - أنشئ pre-release بعد نجاح CI، وأرفق APK المهيأ والبصمة. بيانات Firebase العميل تظهر داخل تطبيق APK بطبيعتها، لذا يجب مراجعة إعدادات المشروع؛ لا تعتمد على إخفائها كآلية أمان.
 
 ## 4. اختبار الهاتف
@@ -40,3 +40,5 @@ Base64 **ترميز وليس تشفيرًا**. لا تطبع القيمة أو �
 - لا توجد مزامنة تلقائية أو استعادة Master Password عبر Firebase. هذه مرحلة المصادقة فقط.
 
 المراجع الرسمية: [GitHub Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)، [Android apksigner](https://developer.android.com/tools/apksigner)، [Firebase Android config](https://firebase.google.com/support/guides/init-options).
+
+إعداد Firestore للمزامنة عند الطلب منفصل عن إعداد المصادقة. راجع SYNC_AR.md وانشر القواعد المقيّدة قبل الاختبار.

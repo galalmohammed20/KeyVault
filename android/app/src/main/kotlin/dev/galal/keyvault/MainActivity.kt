@@ -133,7 +133,7 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
             val info = BiometricPrompt.PromptInfo.Builder()
-                .setTitle("KeyVault")
+                .setTitle("SitrKey")
                 .setSubtitle("Authenticate to use the vault key")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 .setNegativeButtonText("Cancel").build()

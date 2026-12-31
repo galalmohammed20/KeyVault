@@ -23,3 +23,6 @@ Only after phone testing and a stable signing identity:
 - Android Storage Access Framework: https://developer.android.com/training/data-storage/shared/documents-files
 - Google Drive application-specific data: https://developers.google.com/workspace/drive/api/guides/appdata
 - Google Drive API scopes: https://developers.google.com/workspace/drive/api/guides/api-specific-auth
+
+## v0.5.0
+On-demand encrypted Firestore snapshot sync is a separate optional experimental feature, not Google Drive API or background synchronization. See [SYNC_AR.md](SYNC_AR.md). The Android document picker backup has not changed.

@@ -7,6 +7,7 @@ import 'vault.dart';
 import 'backup.dart';
 import 'account.dart';
 import 'account_screen.dart';
+import 'sync.dart';
 
 const channel = MethodChannel('dev.keyvault.app/native');
 void main() {
@@ -28,7 +29,7 @@ class _KeyVaultAppState extends State<KeyVaultApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    title: 'KeyVault',
+    title: 'SitrKey',
     locale: Locale(arabic ? 'ar' : 'en'),
     supportedLocales: const [Locale('ar'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -36,25 +37,25 @@ class _KeyVaultAppState extends State<KeyVaultApp> {
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF5CE1C2),
+        seedColor: const Color(0xFF2FD4B5),
         brightness: Brightness.dark,
       ),
-      scaffoldBackgroundColor: const Color(0xFF09111D),
+      scaffoldBackgroundColor: const Color(0xFF101B2D),
       cardTheme: CardThemeData(
-        color: const Color(0xFF142235),
+        color: const Color(0xFF1C2C3F),
         elevation: 0,
         margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 3),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: Color(0xFF26394C)),
+          side: const BorderSide(color: Color(0xFF34465B)),
         ),
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF09111D),
+        backgroundColor: Color(0xFF101B2D),
         surfaceTintColor: Colors.transparent,
       ),
       navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: Color(0xFF142235),
+        backgroundColor: Color(0xFF1C2C3F),
         indicatorColor: Color(0xFF235347),
       ),
       inputDecorationTheme: const InputDecorationTheme(
@@ -79,6 +80,9 @@ class _KeyVaultAppState extends State<KeyVaultApp> {
             arabic: arabic,
             onLanguage: () => setState(() => arabic = !arabic),
             onAccount: () => setState(() => showAccount = true),
+            syncIdentity: accountGateway.configured
+                ? accountGateway.syncIdentity
+                : null,
           ),
   );
 }
@@ -87,11 +91,15 @@ class VaultHome extends StatefulWidget {
   final bool arabic;
   final VoidCallback onLanguage;
   final VoidCallback? onAccount;
+  final Future<SyncIdentity> Function()? syncIdentity;
+  final SyncTransport? syncTransport;
   const VaultHome({
     super.key,
     required this.arabic,
     required this.onLanguage,
     this.onAccount,
+    this.syncIdentity,
+    this.syncTransport,
   });
   @override
   State<VaultHome> createState() => _VaultHomeState();
@@ -539,6 +547,210 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     onRestore: envelope == null && problem == null ? restore : null,
   );
 
+  Widget syncCard({bool restoreOnly = false}) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.sync_lock, color: Color(0xFF2FD4B5)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  tr('المزامنة المشفرة', 'Encrypted sync'),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            widget.syncIdentity == null
+                ? tr(
+                    'غير متاحة في هذه النسخة غير المهيأة.',
+                    'Unavailable in this unconfigured build.',
+                  )
+                : tr(
+                    'اختيارية • عند الطلب فقط • لا استبدال عند التعارض. سجل الدخول أولًا إلى حساب موثّق.',
+                    'Optional • On demand only • Conflicts never silently overwrite. Sign in to a verified account first.',
+                  ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.tonalIcon(
+            onPressed: busy || widget.syncIdentity == null ? null : syncNow,
+            icon: const Icon(Icons.cloud_sync_outlined),
+            label: Text(
+              restoreOnly
+                  ? tr('استعادة من السحابة', 'Restore from cloud')
+                  : tr('مزامنة الآن', 'Sync now'),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> syncNow() async {
+    final target = store;
+    final identityProvider = widget.syncIdentity;
+    final local = envelope;
+    final s = session;
+    if (target == null ||
+        identityProvider == null ||
+        problem != null ||
+        busy ||
+        (local != null && s == null)) {
+      return;
+    }
+    final activeEpoch = epoch;
+    bool active() =>
+        mounted && epoch == activeEpoch && session == s && envelope == local;
+    final stamps = SyncStampStore(
+      File('${target.file.parent.path}/sitrkey-sync-v1.json'),
+    );
+    final transport = widget.syncTransport ?? FirestoreSyncTransport();
+    await operation(() async {
+      try {
+        final identity = await identityProvider();
+        if (!active()) return;
+        final stamp = await stamps.load();
+        final remote = await transport.read(identity);
+        if (!active()) return;
+        final plan = await SyncPlanner.preview(
+          identity: identity,
+          local: local,
+          stamp: stamp,
+          remote: remote,
+        );
+        if (!active()) return;
+        if (plan.action == SyncAction.conflict) {
+          message(
+            tr(
+              'يوجد تعارض أو حساب مختلف. لم تُعدّل أي خزنة. احتفظ بنسخة مشفرة وراجع الخزنة على الجهاز الآخر.',
+              'Conflict or different account. No vault was changed. Keep an encrypted backup and review the other device.',
+            ),
+          );
+          return;
+        }
+        if (plan.action == SyncAction.empty) {
+          message(
+            tr(
+              'لا توجد خزنة سحابية لهذا الحساب.',
+              'No cloud vault for this account.',
+            ),
+          );
+          return;
+        }
+        final description = switch (plan.action) {
+          SyncAction.upload => tr(
+            'رفع لقطة مشفرة من الخزنة المحلية.',
+            'Upload an encrypted snapshot of the local vault.',
+          ),
+          SyncAction.download => tr(
+            'تحديث الخزنة المحلية غير المعدّلة بالنسخة الأحدث من السحابة. احتفظ بنسخة احتياطية أولًا.',
+            'Update the unchanged local vault with the cloud snapshot. Keep a backup first.',
+          ),
+          SyncAction.restore => tr(
+            'استعادة الخزنة المشفرة إلى جهاز لا يحتوي على خزنة.',
+            'Restore an encrypted vault to a device with no local vault.',
+          ),
+          SyncAction.unchanged => tr(
+            'النسختان متطابقتان؛ تسجيل حالة المزامنة لهذا الحساب فقط.',
+            'Snapshots match; record sync state for this account only.',
+          ),
+          _ => '',
+        };
+        if (!mounted) return;
+        final yes = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: Text(
+              tr('تأكيد المزامنة الاختيارية', 'Confirm optional sync'),
+            ),
+            content: Text(
+              '${identity.email}\n\n$description\n\n${tr('لا تُرسل كلمة مرور الخزنة أو المفتاح غير المشفر. الحساب لا يستطيع فتح الخزنة.', 'The vault password and unwrapped key are not sent. Account sign-in cannot unlock the vault.')}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(tr('إلغاء', 'Cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(tr('متابعة', 'Continue')),
+              ),
+            ],
+          ),
+        );
+        if (yes != true || !active()) return;
+        final password = await passwordDialog(
+          plan.action == SyncAction.restore ||
+                  plan.action == SyncAction.download
+              ? tr('كلمة مرور الخزنة السحابية', 'Cloud vault master password')
+              : tr('تأكيد كلمة المرور الرئيسية', 'Confirm master password'),
+        );
+        if (password == null || !active()) return;
+        final fresh = await identityProvider();
+        if (!active()) return;
+        if (!fresh.sameAccount(identity)) throw const SyncFailure('conflict');
+        final result = await SyncExecutor(transport, target, stamps).apply(
+          identity: fresh,
+          plan: plan,
+          password: password,
+          localSession: s,
+          isActive: active,
+          onLocalPersisted: (next) {
+            envelope = next;
+            lock(); // never keep stale plaintext or silently unlock after import
+          },
+        );
+        if (!mounted) return;
+        if (result == SyncAction.download || result == SyncAction.restore) {
+          await refreshBio();
+          message(
+            tr(
+              'تم جلب الخزنة المشفرة. افتحها بكلمة مرورها.',
+              'Encrypted vault downloaded. Unlock using its password.',
+            ),
+          );
+        } else {
+          message(tr('تمت المزامنة المشفرة.', 'Encrypted sync completed.'));
+        }
+      } on SyncFailure catch (error) {
+        if (!mounted || error.code == 'cancelled') return;
+        final notice = switch (error.code) {
+          'signin' => tr(
+            'سجّل الدخول بحساب موثّق أولًا.',
+            'Sign in to a verified account first.',
+          ),
+          'conflict' => tr(
+            'تغيرت الخزنة أو الحساب. لم تُستبدل البيانات بسبب التعارض.',
+            'Vault or identity changed. Conflict prevented an overwrite.',
+          ),
+          'access' => tr(
+            'لم تسمح قاعدة البيانات بالوصول. تحقق من قواعد Firestore.',
+            'Cloud access denied. Check Firestore rules.',
+          ),
+          'size' => tr(
+            'الخزنة كبيرة جدًا للمزامنة الحالية. استخدم النسخ الاحتياطي.',
+            'Vault exceeds the current sync size limit. Use backup instead.',
+          ),
+          _ => tr(
+            'تعذر إكمال المزامنة. تحقق من الاتصال ثم افحص الحالة من جديد؛ لا تُعد المحاولة بشكل أعمى.',
+            'Sync did not complete. Check the connection and inspect state again; do not blindly retry.',
+          ),
+        };
+        message(notice);
+      }
+    });
+  }
+
   Widget heading(String title, String subtitle) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -567,9 +779,13 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         appBar: AppBar(
           title: const Row(
             children: [
-              Icon(Icons.shield_outlined),
+              Image(
+                image: AssetImage('assets/brand/sitrkey_mark.png'),
+                width: 32,
+                height: 32,
+              ),
               SizedBox(width: 10),
-              Text('KeyVault', style: TextStyle(fontWeight: FontWeight.bold)),
+              Text('SitrKey', style: TextStyle(fontWeight: FontWeight.bold)),
             ],
           ),
           actions: [
@@ -668,10 +884,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                   borderRadius: BorderRadius.circular(28),
                   border: Border.all(color: const Color(0xFF398D7B)),
                 ),
-                child: const Icon(
-                  Icons.shield_outlined,
-                  size: 54,
-                  color: Color(0xFF5CE1C2),
+                padding: const EdgeInsets.all(13),
+                child: const Image(
+                  image: AssetImage('assets/brand/sitrkey_mark.png'),
                 ),
               ),
             ),
@@ -756,6 +971,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                 ),
               const SizedBox(height: 12),
               backupCenter(canExport: false),
+              if (envelope == null) syncCard(restoreOnly: true),
             ],
             if (busy) const LinearProgressIndicator(),
             const SizedBox(height: 20),
@@ -818,14 +1034,17 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                 children: [
                   const Icon(
                     Icons.verified_user_outlined,
-                    color: Color(0xFF5CE1C2),
+                    color: Color(0xFF2FD4B5),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      tr('خزنة محلية • غير متصلة', 'LOCAL VAULT • OFFLINE'),
+                      tr(
+                        'خزنة محلية • تعمل دون إنترنت',
+                        'LOCAL VAULT • OFFLINE FIRST',
+                      ),
                       style: const TextStyle(
-                        color: Color(0xFF5CE1C2),
+                        color: Color(0xFF2FD4B5),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -841,7 +1060,10 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 6),
               Text(
-                tr('بياناتك تبقى على جهازك', 'Your data stays on your device'),
+                tr(
+                  'خزنتك محلية. المزامنة المشفرة اختيارية.',
+                  'Local vault. Encrypted sync is optional.',
+                ),
                 style: const TextStyle(color: Colors.white70),
               ),
             ],
@@ -1101,6 +1323,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         ),
       ),
       backupCenter(canExport: true),
+      syncCard(),
       Card(
         child: ListTile(
           leading: const Icon(Icons.timer_outlined),
@@ -1199,7 +1422,7 @@ class _GeneratorPanelState extends State<GeneratorPanel> {
           'توليد عشوائي محلي دون إنترنت',
           'Secure random generation • offline',
         ),
-        style: const TextStyle(color: Color(0xFF5CE1C2)),
+        style: const TextStyle(color: Color(0xFF2FD4B5)),
       ),
       const SizedBox(height: 12),
       Card(
@@ -1374,7 +1597,7 @@ class _EntryEditorState extends State<EntryEditor> {
                 context,
                 MaterialPageRoute(
                   builder: (ctx) => Scaffold(
-                    appBar: AppBar(title: const Text('KeyVault')),
+                    appBar: AppBar(title: const Text('SitrKey')),
                     body: GeneratorPanel(
                       arabic: widget.arabic,
                       onUse: (p) => Navigator.pop(ctx, p),
@@ -1550,7 +1773,7 @@ class BackupCenter extends StatelessWidget {
             children: [
               const Icon(
                 Icons.cloud_outlined,
-                color: Color(0xFF5CE1C2),
+                color: Color(0xFF2FD4B5),
                 size: 30,
               ),
               const SizedBox(width: 10),
@@ -1579,7 +1802,7 @@ class BackupCenter extends StatelessWidget {
             ),
             style: Theme.of(
               context,
-            ).textTheme.bodySmall?.copyWith(color: const Color(0xFF5CE1C2)),
+            ).textTheme.bodySmall?.copyWith(color: const Color(0xFF2FD4B5)),
           ),
           const SizedBox(height: 12),
           if (onExport != null)

@@ -181,7 +181,7 @@ class _AccountScreenState extends State<AccountScreen>
     },
     child: Scaffold(
       appBar: AppBar(
-        title: Text(tr('حساب KeyVault', 'KeyVault account')),
+        title: Text(tr('حساب SitrKey', 'SitrKey account')),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           tooltip: tr('العودة للخزنة', 'Return to vault'),
@@ -210,8 +210,8 @@ class _AccountScreenState extends State<AccountScreen>
                       padding: const EdgeInsets.all(16),
                       child: Text(
                         tr(
-                          'تسجيل الدخول منفصل عن الخزنة المحلية. لا تُرفع بيانات الخزنة أو مفاتيحها، ولا يفتحها حساب Google. لا توجد مزامنة تلقائية في هذا الإصدار. استخدم كلمة مختلفة عن كلمة مرور الخزنة.',
-                          'Account sign-in is separate from the local vault. Vault data and keys are not uploaded, and Google sign-in cannot unlock it. Automatic sync is not available in this release. Use a different password from the vault password.',
+                          'تسجيل الدخول منفصل عن الخزنة المحلية ولا يفتحها حساب Google. المزامنة المشفرة اختيارية ومن داخل الخزنة فقط؛ لا يوجد رفع عند تسجيل الدخول. استخدم كلمة مختلفة عن كلمة مرور الخزنة.',
+                          'Account sign-in is separate from the local vault and cannot unlock it. Optional encrypted sync is initiated from the vault only; signing in never uploads it. Use a different password from the vault password.',
                         ),
                       ),
                     ),

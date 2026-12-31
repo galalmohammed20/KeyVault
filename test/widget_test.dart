@@ -38,7 +38,7 @@ void main() {
       () => Future.delayed(const Duration(milliseconds: 100)),
     );
     await tester.pumpAndSettle();
-    expect(find.text('KeyVault'), findsOneWidget);
+    expect(find.text('SitrKey'), findsOneWidget);
     expect(find.text('أنشئ خزنتك'), findsOneWidget);
     await tester.tap(find.text('EN'));
     await tester.pumpAndSettle();
