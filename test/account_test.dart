@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,7 @@ class FakeGateway implements AccountGateway {
       verify = 0,
       signout = 0;
   bool fail = false;
+  Object? failure;
   Completer<CloudProfile?>? pending;
   @override
   Future<CloudProfile?> open() async {
@@ -30,6 +32,7 @@ class FakeGateway implements AccountGateway {
   @override
   Future<CloudProfile?> emailSignIn(String email, String password) async {
     signedIn++;
+    if (failure != null) throw failure!;
     if (fail) throw Exception('Sensitive fake SDK error');
     return profile = CloudProfile(email, true);
   }
@@ -86,10 +89,19 @@ Future<void> tap(WidgetTester t, String label) async {
   await t.pumpAndSettle();
 }
 
-Future<void> enter(WidgetTester t, String pass) async {
-  await t.enterText(find.byType(TextField).first, 'alice@example.test');
-  await t.ensureVisible(find.byType(TextField).last);
-  await t.enterText(find.byType(TextField).last, pass);
+Future<void> enter(WidgetTester t, String pass, {String? confirm}) async {
+  await t.enterText(
+    find.byKey(const ValueKey('account-email')),
+    'alice@example.test',
+  );
+  final field = find.byKey(const ValueKey('account-password'));
+  await t.ensureVisible(field);
+  await t.enterText(field, pass);
+  if (confirm != null) {
+    final confirmField = find.byKey(const ValueKey('account-confirm-password'));
+    await t.ensureVisible(confirmField);
+    await t.enterText(confirmField, confirm);
+  }
   FocusManager.instance.primaryFocus?.unfocus();
   await t.pumpAndSettle();
 }
@@ -165,10 +177,25 @@ void main() {
       final gateway = FakeGateway();
       await show(t, gateway, () {});
       await t.pumpAndSettle();
-      await enter(t, 'short');
+      await tap(t, 'Register');
+      expect(find.text('Sign in with email'), findsNothing);
+      expect(find.byType(TextField), findsNWidgets(3));
+      await enter(t, 'short', confirm: 'short');
       await tap(t, 'Create account');
       expect(gateway.registered, 0);
-      await enter(t, 'synthetic-test-passphrase');
+      await enter(
+        t,
+        'synthetic-test-passphrase',
+        confirm: 'mismatch-test-passphrase',
+      );
+      await tap(t, 'Create account');
+      expect(gateway.registered, 0);
+      expect(find.text('Passwords do not match.'), findsOneWidget);
+      await enter(
+        t,
+        'synthetic-test-passphrase',
+        confirm: 'synthetic-test-passphrase',
+      );
       await tap(t, 'Create account');
       expect(gateway.registered, 1);
       expect(find.textContaining('Unverified'), findsOneWidget);
@@ -196,16 +223,116 @@ void main() {
         isEmpty,
       );
       await tap(t, 'Forgot account password?');
+      expect(find.byType(TextField), findsOneWidget);
+      await tap(t, 'Send recovery link');
       expect(gateway.reset, 1);
       expect(
         find.textContaining('does not recover the vault password'),
         findsOneWidget,
       );
+      await tap(t, 'Back to sign in');
       await tap(t, 'Continue with Google');
       expect(gateway.google, 1);
       expect(find.textContaining('google@example.test'), findsWidgets);
     },
   );
+  testWidgets('Arabic registration choice is visible on a compact phone', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(360, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final gateway = FakeGateway();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: AccountScreen(arabic: true, gateway: gateway, onClose: () {}),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final register = find.text('إنشاء حساب');
+    expect(register.hitTestable(), findsOneWidget);
+    await t.tap(register);
+    await t.pumpAndSettle();
+    expect(find.text('تأكيد كلمة المرور'), findsOneWidget);
+    expect(find.text('تسجيل الدخول بالبريد'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'mode switch clears secrets, preserves email and does not register',
+    (t) async {
+      final gateway = FakeGateway();
+      await show(t, gateway, () {});
+      await t.pumpAndSettle();
+      await enter(t, 'synthetic-secret');
+      await tap(t, 'Register');
+      expect(
+        t
+            .widget<TextField>(find.byKey(const ValueKey('account-email')))
+            .controller!
+            .text,
+        'alice@example.test',
+      );
+      expect(
+        t
+            .widget<TextField>(find.byKey(const ValueKey('account-password')))
+            .controller!
+            .text,
+        isEmpty,
+      );
+      expect(gateway.registered, 0);
+      await enter(t, 'new-account-secret', confirm: 'new-account-secret');
+      await tap(t, 'Sign in');
+      expect(
+        find.byKey(const ValueKey('account-confirm-password')),
+        findsNothing,
+      );
+      expect(
+        t
+            .widget<TextField>(find.byKey(const ValueKey('account-password')))
+            .controller!
+            .text,
+        isEmpty,
+      );
+      expect(gateway.registered, 0);
+    },
+  );
+
+  testWidgets(
+    'known Firebase errors are useful without exposing raw messages',
+    (t) async {
+      final gateway = FakeGateway()
+        ..failure = FirebaseAuthException(
+          code: 'operation-not-allowed',
+          message: 'secret provider diagnostic',
+        );
+      await show(t, gateway, () {});
+      await t.pumpAndSettle();
+      await enter(t, 'synthetic-secret');
+      await tap(t, 'Sign in with email');
+      expect(
+        find.textContaining('This sign-in method is not enabled'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('secret provider diagnostic'), findsNothing);
+      gateway.failure = FirebaseAuthException(
+        code: 'wrong-password',
+        message: 'raw email',
+      );
+      await enter(t, 'synthetic-secret');
+      await tap(t, 'Sign in with email');
+      expect(
+        find.textContaining('Account details could not be used'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('raw email'), findsNothing);
+    },
+  );
+
   testWidgets(
     'default app account screen does not retain input or unlock local vault',
     (t) async {

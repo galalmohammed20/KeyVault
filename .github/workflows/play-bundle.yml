@@ -62,8 +62,8 @@ jobs:
           root = ET.parse(sys.argv[1]).getroot()
           ns = '{http://schemas.android.com/apk/res/android}'
           assert root.attrib['package'] == 'dev.galal.keyvault'
-          assert int(root.attrib[ns+'versionCode']) == 7
-          assert root.attrib[ns+'versionName'] == '0.6.0'
+          assert int(root.attrib[ns+'versionCode']) == 8
+          assert root.attrib[ns+'versionName'] == '0.6.1'
           assert int(root.find('uses-sdk').attrib[ns+'targetSdkVersion']) >= 36
           assert root.find('application').attrib.get(ns+'debuggable','false') == 'false'
           print('Manifest package, version, target SDK and release mode verified.')
@@ -77,14 +77,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir artifact
-          bash tool/sign_play_bundle.sh build/app/outputs/bundle/release/app-release.aab artifact/SitrKey-v0.6.0-PLAY-INTERNAL.aab
+          bash tool/sign_play_bundle.sh build/app/outputs/bundle/release/app-release.aab artifact/SitrKey-v0.6.1-PLAY-INTERNAL.aab
           cd artifact
-          sha256sum SitrKey-v0.6.0-PLAY-INTERNAL.aab > SHA256SUMS.txt
+          sha256sum SitrKey-v0.6.1-PLAY-INTERNAL.aab > SHA256SUMS.txt
           printf '%s\n' 'Internal testing only. Verify Play App Signing certificate and Firebase fingerprints before installation. Use synthetic vault data only. Not automatically published.' > READ_ME.txt
       - name: Upload verified bundle artifact only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: SitrKey-v0.6.0-PLAY-INTERNAL
+          name: SitrKey-v0.6.1-PLAY-INTERNAL
           path: artifact/
           if-no-files-found: error
           retention-days: 14

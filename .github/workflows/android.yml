@@ -93,11 +93,11 @@ jobs:
           tools="${ANDROID_HOME}/build-tools/35.0.0"
           if [[ "$CLOUD_AUTH" == "true" ]]; then
             APK="$RUNNER_TEMP/keyvault-auth-signed.apk"
-            name=SitrKey-v0.6.0-AUTH-TEST-arm64
+            name=SitrKey-v0.6.1-AUTH-TEST-arm64
             notice='EDUCATIONAL AUTH TEST BUILD. Stable test certificate; Firebase identity configured, but real login and device security still require testing. Optional on-demand encrypted sync requires deployed Firestore rules; no background sync. Do not store real passwords.'
           else
             APK=build/app/outputs/flutter-apk/app-release.apk
-            name=SitrKey-v0.6.0-OFFLINE-TEST-arm64
+            name=SitrKey-v0.6.1-OFFLINE-TEST-arm64
             notice='EDUCATIONAL OFFLINE TEST BUILD. No Firebase configuration. Temporary debug signing, may not install over the stable-signed build. Do not store real passwords.'
           fi
           "$tools/apksigner" verify --verbose --print-certs "$APK"

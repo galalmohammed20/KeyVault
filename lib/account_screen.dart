@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'account.dart';
@@ -18,6 +19,8 @@ class AccountScreen extends StatefulWidget {
   State<AccountScreen> createState() => _AccountScreenState();
 }
 
+enum _AccountMode { signIn, register, reset }
+
 class _AccountScreenState extends State<AccountScreen>
     with WidgetsBindingObserver {
   final email = TextEditingController();
@@ -25,6 +28,19 @@ class _AccountScreenState extends State<AccountScreen>
   CloudProfile? profile;
   bool busy = false, ready = false;
   String? notice;
+  _AccountMode mode = _AccountMode.signIn;
+  final confirmation = TextEditingController();
+  void switchMode(_AccountMode value) {
+    if (busy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      mode = value;
+      notice = null;
+      password.clear();
+      confirmation.clear();
+    });
+  }
+
   String tr(String ar, String en) => widget.arabic ? ar : en;
   AccountGateway get gateway => widget.gateway;
   @override
@@ -39,6 +55,7 @@ class _AccountScreenState extends State<AccountScreen>
     WidgetsBinding.instance.removeObserver(this);
     email.dispose();
     password.dispose();
+    confirmation.dispose();
     super.dispose();
   }
 
@@ -48,7 +65,54 @@ class _AccountScreenState extends State<AccountScreen>
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       password.clear();
+      confirmation.clear();
     }
+  }
+
+  String failureMessage(Object error) {
+    if (error is FirebaseAuthException) {
+      switch (error.code) {
+        case 'network-request-failed':
+          return tr(
+            'لا يوجد اتصال مستقر. تحقق من الإنترنت ثم حاول مجددًا.',
+            'Network unavailable. Check your connection and try again.',
+          );
+        case 'operation-not-allowed':
+          return tr(
+            'طريقة الدخول هذه غير مفعلة لدى مزود الحساب. تواصل مع الدعم.',
+            'This sign-in method is not enabled. Contact support.',
+          );
+        case 'too-many-requests':
+          return tr(
+            'محاولات كثيرة. انتظر قليلًا ثم حاول مجددًا.',
+            'Too many attempts. Wait and try again.',
+          );
+        case 'weak-password':
+          return tr(
+            'اختر كلمة مرور أقوى من 12 حرفًا على الأقل.',
+            'Choose a stronger password of at least 12 characters.',
+          );
+        case 'invalid-email':
+          return tr(
+            'تحقق من صيغة البريد الإلكتروني.',
+            'Check the email address.',
+          );
+        case 'invalid-credential':
+        case 'wrong-password':
+        case 'user-not-found':
+        case 'user-disabled':
+        case 'email-already-in-use':
+        case 'account-exists-with-different-credential':
+          return tr(
+            'تعذر استخدام بيانات الحساب. تحقق منها أو جرّب الاستعادة أو طريقة الدخول السابقة.',
+            'Account details could not be used. Check them, try recovery, or use your previous sign-in method.',
+          );
+      }
+    }
+    return tr(
+      'لم تكتمل العملية. تحقق من الاتصال والإعدادات أو بيانات الحساب؛ يمكنك العودة للخزنة المحلية.',
+      'Operation did not complete. Check the connection, account details or configuration; you can return to the local vault.',
+    );
   }
 
   Future<void> run(Future<void> Function() action) async {
@@ -59,20 +123,14 @@ class _AccountScreenState extends State<AccountScreen>
     });
     try {
       await action();
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => notice = tr(
-            'لم تكتمل العملية. تحقق من الاتصال والإعدادات أو بيانات الحساب؛ يمكنك العودة للخزنة المحلية.',
-            'Operation did not complete. Check the connection, account details or configuration; you can return to the local vault.',
-          ),
-        );
-      }
+    } catch (error) {
+      if (mounted) setState(() => notice = failureMessage(error));
     } finally {
       if (mounted) {
         setState(() {
           busy = false;
           password.clear();
+          confirmation.clear();
         });
       }
     }
@@ -90,21 +148,41 @@ class _AccountScreenState extends State<AccountScreen>
   bool validEmail(String value) =>
       value.length <= 254 &&
       RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value);
-  void invalid() => setState(
-    () => notice = tr(
-      'أدخل بريدًا صالحًا وكلمة مرور الحساب من 12 حرفًا على الأقل عند التسجيل.',
-      'Enter a valid email and, for registration, an account password of at least 12 characters.',
-    ),
-  );
   Future<void> signIn({required bool create}) async {
     final address = email.text.trim(), pass = password.text;
-    if (!validEmail(address) ||
-        pass.isEmpty ||
-        (create && pass.length < 12) ||
-        pass.length > 1024) {
-      invalid();
+    if (!validEmail(address)) {
+      setState(
+        () => notice = tr(
+          'أدخل بريدًا إلكترونيًا صالحًا.',
+          'Enter a valid email address.',
+        ),
+      );
       return;
     }
+    if (pass.isEmpty || pass.length > 1024 || (create && pass.length < 12)) {
+      setState(
+        () => notice = create
+            ? tr(
+                'كلمة مرور الحساب الجديد يجب أن تكون بين 12 و1024 حرفًا.',
+                'New account password must be between 12 and 1024 characters.',
+              )
+            : tr(
+                'أدخل كلمة مرور الحساب، وليس كلمة مرور الخزنة.',
+                'Enter your account password, not the vault password.',
+              ),
+      );
+      return;
+    }
+    if (create && pass != confirmation.text) {
+      setState(
+        () => notice = tr(
+          'كلمتا المرور غير متطابقتين.',
+          'Passwords do not match.',
+        ),
+      );
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
     await run(() async {
       final value = create
           ? await gateway.register(address, pass)
@@ -113,6 +191,13 @@ class _AccountScreenState extends State<AccountScreen>
         setState(() {
           profile = value;
           email.clear();
+          mode = _AccountMode.signIn;
+          if (create && value != null && !value.emailVerified) {
+            notice = tr(
+              'تم إنشاء الحساب. اطلب رسالة تأكيد البريد لتفعيل المزامنة.',
+              'Account created. Request an email verification link to enable sync.',
+            );
+          }
         });
       }
     });
@@ -121,9 +206,15 @@ class _AccountScreenState extends State<AccountScreen>
   Future<void> reset() async {
     final address = email.text.trim();
     if (!validEmail(address)) {
-      invalid();
+      setState(
+        () => notice = tr(
+          'أدخل بريدًا إلكترونيًا صالحًا.',
+          'Enter a valid email address.',
+        ),
+      );
       return;
     }
+    FocusManager.instance.primaryFocus?.unfocus();
     await run(() async {
       await gateway.resetPassword(address);
       if (mounted) {
@@ -166,6 +257,7 @@ class _AccountScreenState extends State<AccountScreen>
     if (mounted) {
       setState(() {
         profile = null;
+        mode = _AccountMode.signIn;
         email.clear();
         notice = tr(
           'تم تسجيل الخروج. الخزنة المحلية لم تتغير.',
@@ -216,26 +308,29 @@ class _AccountScreenState extends State<AccountScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.account_circle_outlined, size: 64),
-                  const SizedBox(height: 12),
                   Text(
-                    tr('حساب اختياري', 'Optional account'),
-                    style: Theme.of(context).textTheme.headlineSmall,
-                    textAlign: TextAlign.center,
+                    tr('الحساب السحابي اختياري', 'Optional cloud account'),
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    tr(
+                      'المزامنة المشفرة اختيارية. الحساب لا يفتح الخزنة.',
+                      'Encrypted sync is optional. Your account cannot unlock the vault.',
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        tr(
-                          'تسجيل الدخول منفصل عن الخزنة المحلية ولا يفتحها حساب Google. المزامنة المشفرة اختيارية ومن داخل الخزنة فقط؛ لا يوجد رفع عند تسجيل الدخول. استخدم كلمة مختلفة عن كلمة مرور الخزنة.',
-                          'Account sign-in is separate from the local vault and cannot unlock it. Optional encrypted sync is initiated from the vault only; signing in never uploads it. Use a different password from the vault password.',
+                  if (notice != null &&
+                      (!gateway.configured || !ready || profile != null))
+                    Semantics(
+                      liveRegion: true,
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Text(notice!),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
                   if (busy) ...[
                     const LinearProgressIndicator(),
                     Text(
@@ -273,6 +368,13 @@ class _AccountScreenState extends State<AccountScreen>
                       ),
                     ),
                     if (!profile!.emailVerified)
+                      Text(
+                        tr(
+                          'أكد بريدك لتمكين المزامنة: اطلب رسالة، افتح الرابط في بريدك، ثم حدّث الحالة.',
+                          'To enable sync: request a verification email, open its link, then refresh status.',
+                        ),
+                      ),
+                    if (!profile!.emailVerified)
                       OutlinedButton(
                         onPressed: busy ? null : verify,
                         child: Text(
@@ -288,7 +390,50 @@ class _AccountScreenState extends State<AccountScreen>
                       child: Text(tr('تسجيل الخروج', 'Sign out')),
                     ),
                   ] else ...[
+                    if (mode != _AccountMode.reset)
+                      SegmentedButton<_AccountMode>(
+                        segments: [
+                          ButtonSegment(
+                            value: _AccountMode.signIn,
+                            label: Text(tr('تسجيل الدخول', 'Sign in')),
+                          ),
+                          ButtonSegment(
+                            value: _AccountMode.register,
+                            label: Text(tr('إنشاء حساب', 'Register')),
+                          ),
+                        ],
+                        selected: {mode},
+                        onSelectionChanged: busy
+                            ? null
+                            : (values) => switchMode(values.single),
+                        showSelectedIcon: false,
+                      )
+                    else
+                      Text(
+                        tr(
+                          'استعادة كلمة مرور الحساب',
+                          'Reset account password',
+                        ),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    const SizedBox(height: 12),
+                    if (mode == _AccountMode.register)
+                      Text(
+                        tr(
+                          'أنشئ كلمة مرور جديدة للحساب، 12 حرفًا على الأقل. استخدم كلمة مختلفة عن كلمة الخزنة.',
+                          'Create a new account password of at least 12 characters. Use a different password from the vault password.',
+                        ),
+                      ),
+                    if (mode == _AccountMode.reset)
+                      Text(
+                        tr(
+                          'استخدم بريد حسابك. لا يمكن استعادة كلمة مرور الخزنة بهذه الطريقة.',
+                          'Use your account email. This cannot recover the vault password.',
+                        ),
+                      ),
+                    const SizedBox(height: 8),
                     TextField(
+                      key: const ValueKey('account-email'),
                       controller: email,
                       maxLength: 254,
                       enabled: !busy,
@@ -297,60 +442,120 @@ class _AccountScreenState extends State<AccountScreen>
                       enableSuggestions: false,
                       decoration: InputDecoration(
                         labelText: tr('البريد الإلكتروني', 'Email address'),
+                        counterText: '',
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: password,
-                      maxLength: 1024,
-                      enabled: !busy,
-                      obscureText: true,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      decoration: InputDecoration(
-                        labelText: tr(
-                          'كلمة مرور الحساب (ليست كلمة الخزنة)',
-                          'Account password (not vault password)',
+                    if (mode != _AccountMode.reset) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        key: const ValueKey('account-password'),
+                        controller: password,
+                        maxLength: 1024,
+                        enabled: !busy,
+                        obscureText: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: InputDecoration(
+                          labelText: tr('كلمة مرور الحساب', 'Account password'),
+                          counterText: '',
                         ),
                       ),
-                    ),
+                    ],
+                    if (mode == _AccountMode.register) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        key: const ValueKey('account-confirm-password'),
+                        controller: confirmation,
+                        maxLength: 1024,
+                        enabled: !busy,
+                        obscureText: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: InputDecoration(
+                          labelText: tr(
+                            'تأكيد كلمة المرور',
+                            'Confirm password',
+                          ),
+                          counterText: '',
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     FilledButton(
-                      onPressed: busy ? null : () => signIn(create: false),
-                      child: Text(
-                        tr('تسجيل الدخول بالبريد', 'Sign in with email'),
-                      ),
-                    ),
-                    OutlinedButton(
-                      onPressed: busy ? null : () => signIn(create: true),
-                      child: Text(tr('إنشاء حساب', 'Create account')),
-                    ),
-                    TextButton(
-                      onPressed: busy ? null : reset,
-                      child: Text(
-                        tr(
-                          'نسيت كلمة مرور الحساب؟',
-                          'Forgot account password?',
-                        ),
-                      ),
-                    ),
-                    const Divider(),
-                    OutlinedButton.icon(
-                      onPressed: busy || !gateway.googleConfigured
+                      onPressed: busy
                           ? null
-                          : google,
-                      icon: const Icon(Icons.person_outline),
-                      label: Text(
-                        tr('متابعة باستخدام Google', 'Continue with Google'),
-                      ),
+                          : () {
+                              if (mode == _AccountMode.reset) {
+                                reset();
+                              } else {
+                                signIn(create: mode == _AccountMode.register);
+                              }
+                            },
+                      child: Text(switch (mode) {
+                        _AccountMode.signIn => tr(
+                          'تسجيل الدخول بالبريد',
+                          'Sign in with email',
+                        ),
+                        _AccountMode.register => tr(
+                          'إنشاء الحساب الجديد',
+                          'Create account',
+                        ),
+                        _AccountMode.reset => tr(
+                          'إرسال رابط الاستعادة',
+                          'Send recovery link',
+                        ),
+                      }),
                     ),
-                    if (!gateway.googleConfigured)
-                      Text(
-                        tr(
-                          'يحتاج Google إلى إعداد OAuth وتوقيع Android.',
-                          'Google requires OAuth and Android signing configuration.',
+                    if (notice != null)
+                      Semantics(
+                        liveRegion: true,
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(notice!),
+                          ),
                         ),
                       ),
+                    if (mode == _AccountMode.signIn)
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => switchMode(_AccountMode.reset),
+                        child: Text(
+                          tr(
+                            'نسيت كلمة مرور الحساب؟',
+                            'Forgot account password?',
+                          ),
+                        ),
+                      ),
+                    if (mode == _AccountMode.reset)
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => switchMode(_AccountMode.signIn),
+                        child: Text(
+                          tr('العودة لتسجيل الدخول', 'Back to sign in'),
+                        ),
+                      ),
+                    if (mode == _AccountMode.signIn) ...[
+                      const Divider(),
+                      OutlinedButton.icon(
+                        onPressed: busy || !gateway.googleConfigured
+                            ? null
+                            : google,
+                        icon: const Icon(Icons.person_outline),
+                        label: Text(
+                          tr('متابعة باستخدام Google', 'Continue with Google'),
+                        ),
+                      ),
+                      if (!gateway.googleConfigured)
+                        Text(
+                          tr(
+                            'يحتاج Google إلى إعداد OAuth وتوقيع Android.',
+                            'Google requires OAuth and Android signing configuration.',
+                          ),
+                        ),
+                    ],
                   ],
                   const Divider(),
                   OutlinedButton.icon(
@@ -369,11 +574,6 @@ class _AccountScreenState extends State<AccountScreen>
                       'Request deletion of your SitrKey account and cloud copy even after uninstalling the app. This does not erase your local vault or files you exported yourself.',
                     ),
                   ),
-                  if (notice != null)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Text(notice!),
-                    ),
                   const SizedBox(height: 10),
                   TextButton(
                     onPressed: widget.onClose,

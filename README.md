@@ -6,10 +6,17 @@
 
 Formerly KeyVault.
 
-**Educational security engineering prototype · v0.6.0**
+**Educational security engineering prototype · v0.6.1**
 A bilingual Flutter application for generating unique passwords and keeping account details in an encrypted local vault. No account or remote server is required.
 
 > **Not production-ready or independently audited. Use synthetic credentials only.** Use a reputable reviewed password manager for real accounts until this project has been independently reviewed and tested on physical devices.
+
+## What's new in 0.6.1 (account usability)
+
+- Explicit sign-in and registration modes; registration confirms the new password.
+- Separate recovery mode, clearer email verification instructions, and localized, sanitized account errors.
+- No change to the vault format, encryption, storage, biometric key, sync protocol, Firebase rules, dependencies or signing identities. Sign-in does not unlock or upload a vault.
+- Email/Password must be enabled in Firebase Authentication. Test real service behavior and restore with synthetic data before wider testing.
 
 ## What's new in 0.6.0 (Play internal testing preparation)
 - Android API 36 target, manually dispatched AAB build, separate upload key and bundle/ELF checks in CI. No automatic Play publication.
@@ -100,4 +107,4 @@ No automatic background sync, conflict merging, in-app cloud deletion, account-b
 - [Dart cryptography](https://pub.dev/packages/cryptography)
 
 ## GitHub Actions: test APK
-The workflow **Android APK (test only)** builds for Android ARM64 on pushes to main or manual dispatch. It runs static analysis and tests first, verifies the package signature and checks that the APK has the expected INTERNET permission for optional auth. Only a successful run provides an artifact named `SitrKey-v0.6.0-OFFLINE-TEST-arm64` (default) or `SitrKey-v0.6.0-AUTH-TEST-arm64` (configured manual build); open the run's Artifacts section, download the ZIP while signed in, extract the APK and compare SHA-256 with SHA256SUMS.txt. Retention is 14 days. The runner may produce a new debug signing key on each run. Do not use these builds with real data or uninstall a data-bearing app to resolve a signature mismatch. v0.4.1 was built and released; its APK installed and Google sign-in, offline vault, biometric unlock and backup verification were reported successful on the owner’s phone. v0.5.0 was published after signed CI and owner-reported device installation and successful cloud sync. v0.6.0 needs its own CI, Play and device tests. Default CI builds have no live Firebase configuration; a configured manual build requires the secrets and expected certificate in the setup guide. See the test report for exact verification status.
+The workflow **Android APK (test only)** builds for Android ARM64 on pushes to main or manual dispatch. It runs static analysis and tests first, verifies the package signature and checks that the APK has the expected INTERNET permission for optional auth. Only a successful run provides an artifact named `SitrKey-v0.6.1-OFFLINE-TEST-arm64` (default) or `SitrKey-v0.6.1-AUTH-TEST-arm64` (configured manual build); open the run's Artifacts section, download the ZIP while signed in, extract the APK and compare SHA-256 with SHA256SUMS.txt. Retention is 14 days. The runner may produce a new debug signing key on each run. Do not use these builds with real data or uninstall a data-bearing app to resolve a signature mismatch. v0.4.1 was built and released; its APK installed and Google sign-in, offline vault, biometric unlock and backup verification were reported successful on the owner’s phone. v0.5.0 was published after signed CI and owner-reported device installation and successful cloud sync. v0.6.0 was installed from Google Play internal testing; Google Sign-In was reported successful. v0.6.1 requires new CI and on-device email registration and sign-in verification. Default CI builds have no live Firebase configuration; a configured manual build requires the secrets and expected certificate in the setup guide. See the test report for exact verification status.
